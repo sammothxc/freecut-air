@@ -42,7 +42,7 @@ send raw to the cutter.
 | `name` | string | yes | Human-readable job name, shown in the web UI. |
 | `speed` | int 1–9 | yes | Cutting speed level. 1 = slowest. Must match the body's `VS`. |
 | `pressure` | int 1–10 | yes | Blade pressure level. 1 = lightest. Must match the body's `FS`. |
-| `bounds` | [int ×4] | yes | `[xmin, ymin, xmax, ymax]` of every `PD` endpoint, in steps. |
+| `bounds` | [int ×4] | yes | `[xmin, ymin, xmax, ymax]` of all cut geometry (each `PD` endpoint and the `PU` point that starts each cut), in steps. |
 | `cut_steps` | int | yes | Total pen-down travel in steps, for time estimates. |
 | `body_bytes` | int | yes | Exact length of the body in bytes, to detect truncated uploads. |
 | `body_sha256` | string | no | Lowercase hex SHA-256 of the body. |

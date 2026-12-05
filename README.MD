@@ -22,6 +22,24 @@ will certainly void your warranty
 - This firmware cannot read your original cartridges ever
 
 
+## Cutting an SVG
+
+Until the ESP32 bridge exists, jobs are sent straight over the cutter's USB port.
+
+```
+cd freecutjob-exporter
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+
+# SVG -> .fcj (speed 1-9, pressure 1-10); --preview draws it on a 12in mat
+.venv/bin/python fcj-export.py design.svg -s 4 -p 5 --preview preview.svg
+
+# power on, set HPGL mode, Load Paper, then:
+.venv/bin/python fcj-send.py design.fcj
+```
+
+Every shape's outline is cut regardless of fill or stroke. Text must be converted to paths first. Run `fcj-export.py --help` for scaling, placement and overcut options.
+
+
 ## Flashing
 
 

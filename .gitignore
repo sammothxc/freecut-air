@@ -33,3 +33,6 @@
 *.hex
 
 *.map
+# Python
+.venv/
+__pycache__/
