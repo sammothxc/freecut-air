@@ -1,16 +1,16 @@
 name: Build Freecut Firmware
 
 on:
-  # push:
-  #   branches: ["**"]
-  #   paths:
-  #     - "freecut-firmware/**"
-  #     - ".github/workflows/freecut-build.yml"
-  #   tags: ["freecut-fw/v*"]
-  # pull_request:
-  #   paths:
-  #     - "freecut-firmware/**"
-  #     - ".github/workflows/freecut-build.yml"
+  push:
+    branches: ["**"]
+    paths:
+      - "freecut-firmware/**"
+      - ".github/workflows/freecut-build.yaml"
+    tags: ["freecut-fw/v*"]
+  pull_request:
+    paths:
+      - "freecut-firmware/**"
+      - ".github/workflows/freecut-build.yaml"
   workflow_dispatch: {}
 
 permissions:
