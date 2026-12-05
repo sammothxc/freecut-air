@@ -175,23 +175,27 @@ def build_body(polys: list[Poly], speed: int, pressure: int) -> str:
 
 
 def write_preview(path: str, polys: list[Poly], name: str) -> None:
-    """Draw the job as seen from the front of the machine: carriage across, feed down."""
+    """Draw the job on the mat as you hold it to load it: leading edge at the top."""
     s = 1 / STEPS_PER_INCH  # steps -> inches
+
+    def pt(q):  # machine (X, Y) -> preview (across from the mat's left edge, down the mat)
+        return f"{(MAX_Y - q[1]) * s:.4f},{q[0] * s:.4f}"
+
     mat_h = max(12.0, max((x for p in polys for x, _ in p), default=0) * s + 0.5)
     cuts, travel, pos = [], [], (0, 0)
     for p in polys:
-        travel.append(f"M{pos[1]*s:.4f},{pos[0]*s:.4f}L{p[0][1]*s:.4f},{p[0][0]*s:.4f}")
-        cuts.append("M" + "L".join(f"{y*s:.4f},{x*s:.4f}" for x, y in p))
+        travel.append(f"M{pt(pos)}L{pt(p[0])}")
+        cuts.append("M" + "L".join(pt(q) for q in p))
         pos = p[-1]
-    travel.append(f"M{pos[1]*s:.4f},{pos[0]*s:.4f}L0,0")
+    travel.append(f"M{pt(pos)}L{pt((0, 0))}")
     FilePath(path).write_text(
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{12*40}" height="{mat_h*40:.0f}" '
         f'viewBox="-0.25 -0.25 12.5 {mat_h+0.5:.3f}">\n'
-        f'<title>{name} (front of machine at top)</title>\n'
+        f'<title>{name}: leading edge at top, blue dot = carriage home</title>\n'
         f'<rect x="0" y="0" width="12" height="{mat_h:.3f}" fill="#f4f6f8" stroke="#99a" stroke-width="0.02"/>\n'
         f'<path d="{"".join(travel)}" fill="none" stroke="#c8ccd4" stroke-width="0.015" stroke-dasharray="0.08 0.06"/>\n'
         f'<path d="{"".join(cuts)}" fill="none" stroke="#d0342c" stroke-width="0.025" stroke-linejoin="round"/>\n'
-        f'<circle cx="0" cy="0" r="0.08" fill="#2a6fdb"/>\n</svg>\n')
+        f'<circle cx="{pt((0, 0)).split(",")[0]}" cy="0" r="0.08" fill="#2a6fdb"/>\n</svg>\n')
 
 
 def main() -> int:
@@ -223,7 +227,9 @@ def main() -> int:
         print("error: no cuttable shapes found", file=sys.stderr)
         return 1
 
-    # SVG x runs across the carriage (machine Y); SVG y feeds into the machine (machine X).
+    # SVG y feeds into the machine (machine X). SVG x runs across the carriage, but
+    # machine Y is 0 at the carriage's home on the right (seen from the front) and
+    # grows to the left, so it's flipped: Y = MAX_Y - (x from the mat's left edge).
     if args.keep_position:
         dx = dy = 0.0
     else:
@@ -233,7 +239,7 @@ def main() -> int:
     for poly in raw:
         pts: Poly = []
         for p in poly:
-            q = (round(p.y * px_to_steps + dx), round(p.x * px_to_steps + dy))
+            q = (round(p.y * px_to_steps + dx), MAX_Y - round(p.x * px_to_steps + dy))
             if not pts or pts[-1] != q:
                 pts.append(q)
         if len(pts) >= 2:
@@ -278,8 +284,8 @@ def main() -> int:
     h_in = (bounds[2] - bounds[0]) / STEPS_PER_INCH
     print(f"wrote {out}")
     print(f"  size      {w_in:.2f} x {h_in:.2f} in ({w_in*25.4:.0f} x {h_in*25.4:.0f} mm), across x along the mat")
-    print(f"  position  {bounds[1]/STEPS_PER_INCH:.2f} in from the carriage origin, "
-          f"{bounds[0]/STEPS_PER_INCH:.2f} in from the mat origin")
+    print(f"  position  {(MAX_Y - bounds[3])/STEPS_PER_INCH:.2f} in from the left edge, "
+          f"{bounds[0]/STEPS_PER_INCH:.2f} in from the leading edge")
     print(f"  paths     {len(polys)}, cut length {cut_steps/STEPS_PER_INCH:.1f} in")
     print(f"  speed {args.speed}, pressure {args.pressure}; body {len(body_bytes)} bytes "
           f"(~{len(body_bytes)*10/9600:.0f} s at 9600 baud)")

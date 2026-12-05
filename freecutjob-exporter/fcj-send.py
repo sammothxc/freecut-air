@@ -23,6 +23,7 @@ import time
 import serial
 
 STEPS_PER_INCH = 400
+MAX_Y = 4800  # carriage travel; Y=0 is the home on the right
 
 
 def read_job(path: str) -> tuple[dict, bytes]:
@@ -59,7 +60,7 @@ def main() -> int:
     s = STEPS_PER_INCH
     print(f"job       {meta['name']}")
     print(f"size      {(y1-y0)/s:.2f} x {(x1-x0)/s:.2f} in (across x along), "
-          f"starting {y0/s:.2f} in across, {x0/s:.2f} in along")
+          f"{(MAX_Y-y1)/s:.2f} in from the left edge, {x0/s:.2f} in from the leading edge")
     print(f"settings  speed {meta['speed']}, pressure {meta['pressure']}; "
           f"cut length {meta['cut_steps']/s:.1f} in")
 

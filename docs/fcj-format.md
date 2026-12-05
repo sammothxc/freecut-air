@@ -90,18 +90,24 @@ inch: the firmware doesn't scale its input.
 
 | | Axis | Direction | Range |
 |---|---|---|---|
-| **X** | Media feed (along the mat) | 400 steps/inch | 0 – 32000 (80") |
-| **Y** | Carriage (across the mat) | 400 steps/inch | 0 – 4800 (12") |
+| **X** | Media feed (along the mat) | 400 steps/inch, 0 at the leading edge | 0 – 32000 (80") |
+| **Y** | Carriage (across the mat) | 400 steps/inch, 0 at the carriage home, which is on the **right** seen from the front | 0 – 4800 (12") |
 
-(0, 0) is the current origin: the loaded mat's start point, or wherever the user
-last set it with the X,Y Offset key. The firmware drops any `PU`/`PD` with a
-negative coordinate or one outside these ranges, so writers must keep every
-point inside them.
+(0, 0) is the current origin: the loaded mat's leading edge at the carriage
+home, or wherever the user last set it with the X,Y Offset key. The firmware
+drops any `PU`/`PD` with a negative coordinate or one outside these ranges, so
+writers must keep every point inside them.
 
-The exporter maps the design so that SVG **x → machine Y** (across the carriage)
-and SVG **y → machine X** (into the machine). Whether either axis needs
-mirroring has not been checked on hardware yet: confirm it with a test cut
-before relying on orientation.
+Holding the mat to load it, leading edge away from you, the mat's top-left
+corner is (X 0, Y 4800). The exporter places SVG page coordinates so that the
+SVG's top-left lands there and nothing is mirrored:
+
+    X = svg_y            (down the page = further into the mat)
+    Y = 4800 - svg_x     (across the page = away from the left edge)
+
+Checked on hardware: the carriage home is on the right. Front-to-back placement
+and the exact distance from home to the mat's left edge still need a measured
+test cut.
 
 ## Raw sending
 
