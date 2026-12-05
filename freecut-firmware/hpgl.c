@@ -63,6 +63,7 @@ lolbel:
 			
 			switch (c) {
 			case ' ': case '\n': case '\r' : case '\t':
+			case ';':	// empty command, e.g. the terminator after IN or IH
 						break;
 			case 'P':	pstate = STATE_EXP_P;
 						break;
@@ -78,6 +79,8 @@ lolbel:
 			case 'D':	pstate = STATE_EXP_D;
 						break;
 			case 'V':	pstate = STATE_EXP_V;
+						break;
+			case 'F':	pstate = STATE_EXP_F;
 						break;
 			default:	pstate = STATE_SKIP_END;
 						break;
@@ -220,6 +223,19 @@ lolbel:
 			}
 			break;
 			
+		case STATE_EXP_F:
+			switch (c) {
+			case 'S':	// FS: Force Select (pressure level 1..MAX_CUTTER_P_RANGES)
+						pstate = STATE_EXP4;
+						nstate = STATE_FS;
+						numpad_idx = 0;
+						break;
+			default:
+						pstate = STATE_SKIP_END;
+						break;
+			}
+			break;
+
 		case STATE_SP:
 			switch (c) {
 			case ';':	pstate = STATE_EXP1;
@@ -306,6 +322,7 @@ lolbel:
 						break;
 			case ';':
 			case ',':	scratchpad[si++] = 0;
+						fx = 0;		// an empty argument reads as 0, not the previous value
 						sscanf_P(scratchpad,PSTR("%d"),&fx);
 						si = 0;
 						numpad[numpad_idx] = fx;
@@ -356,6 +373,11 @@ lolbel:
 			
 		case STATE_VS:
 			cmd = CMD_VS;
+			pstate = STATE_EXP1;
+			break;
+
+		case STATE_FS:
+			cmd = CMD_FS;
 			pstate = STATE_EXP1;
 			break;
 		

@@ -105,7 +105,13 @@ void cli_poll(void)
 			//display_puts( s);
 				stepper_move( dstx, dsty  );
 			break;
-#ifdef non_supported_commands			
+			case CMD_VS:	// speed level 1..MAX_STEPPER_SPEED_RANGES, queued in order with moves
+				stepper_speed( (int)numpad[0] );
+			break;
+			case CMD_FS:	// pressure level 1..MAX_CUTTER_P_RANGES, queued in order with moves
+				stepper_pressure( (int)numpad[0] );
+			break;
+#ifdef non_supported_commands		
 			case CMD_PA:  // not supported
 			break;
 			case CMD_ARCABS:  // not supported
@@ -128,14 +134,6 @@ void cli_poll(void)
 			break;
 			case CMD_DI: // not supported
 				//text_direction(numpad[0], numpad[1]);
-			break;
-			//case CMD_FS:
-			//	stepper_pressure(numpad[0]*100);
-			//	break;
-			case CMD_VS:
-			//sprintf(s,"VS: %d",(int)numpad[0]);
-			//display_puts( s);
-			//	stepper_speed(numpad[0]);
 			break;
 			case CMD_AS: // acceleration not supported
 				//set_acceleration_mode(numpad[0]);

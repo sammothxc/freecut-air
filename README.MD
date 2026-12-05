@@ -29,7 +29,9 @@ will certainly void your warranty
 
 ### Command Language
 
-Currently supports HPGL (HP Graphic Language). Cutting speed and pressure are not taken from the language input, only from keyboard and associated dials.
+Currently supports HPGL (HP Graphic Language): `IN`, `PU`, `PD`, plus `VS` (speed level 1–9) and `FS` (pressure level 1–10). Coordinates are in motor steps, 400 per inch. Speed and pressure set by a job stay in effect until the next job, the dials or the +/- keys change them.
+
+Jobs are packaged as `.fcj` files; see [docs/fcj-format.md](docs/fcj-format.md).
 
 
 ### Keypad Key Functions
