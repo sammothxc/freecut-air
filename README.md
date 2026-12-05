@@ -57,11 +57,16 @@ J5's original connections, from `docs/hackNotes.PDF` (page 5). Verify on your bo
 | 6 | GND | GND | |
 | 2 | VCC, via R11 | 5V, *only if R11 is a few ohms or less* | WiFi bursts draw up to ~350 mA. If R11 is larger, take 5 V from elsewhere on the board. |
 
-Physical layout, from `docs/CricutExpressionISP.jpg` and `docs/CricutExpressionJtag.jpg` (board oriented as in those photos, J5 at the bottom edge). Pin 1 is top right and numbering runs right to left in pairs; this is inferred from the photos marking GND (pin 6) and VTref (pin 2), so confirm it with a meter:
+J5 physical layout, looking at the header with the notch at the top (tested on a working machine):
 
 ```
- 9   7   5   3   1      1 PDO/TXD0   3 SCK   5 RESET
-10   8   6   4   2      2 VCC        4 PDI/RXD0   6 GND
+            ┌──┐ notch
+  ┌─────────┘  └─────────┐
+  │  1   3   5   7   9   │
+  │  2   4   6   8   10  │
+  └──────────────────────┘
+ 1 PDO  3 SCK  5 RST  7 N/A  9 N/A
+ 2 VCC  4 PDI  6 GND  8 N/A  10 VTref
 ```
 
 If the cartridge cable plugs into J5, unplug it while the ESP32 is connected. Unplug the ESP32 from J5 while flashing the ATmega: the programmer uses the same pins. Pins are set in `esp32-firmware/platformio.ini`.
@@ -79,7 +84,37 @@ On first boot (or when the saved network can't be reached) it starts an open acc
 The page has no login, so anyone on the same network can send cuts.
 
 
-## Flashing
+## Flashing the Cutter Firmware
+
+The ATmega1281 is programmed over ISP through header J5 (layout above). Any AVR ISP programmer that avrdude supports will do: a USBasp, an AVRISP mkII, or an Arduino Uno running the ArduinoISP sketch. Note that J5 is **not** the standard 6- or 10-pin AVR ISP layout, so connect it with jumper wires. On the ATmega1281 the ISP data lines are PDI/PDO, not the MOSI/MISO pins:
+
+| Programmer | J5 pin |
+|---|---|
+| MOSI | 4 (PDI) |
+| MISO | 1 (PDO) |
+| SCK | 3 (SCK) |
+| RESET | 5 (RST) |
+| GND | 6 (GND) |
+| VCC / VTref sense | 10 (VTref) |
+
+Power the cutter from its own supply while programming; don't power it from the programmer. If the ESP32 bridge or the cartridge cable is on J5, unplug it first.
+
+Build, or download `freecut.hex` from a `freecut-fw/v*` release, then:
+
+```
+cd freecut-firmware
+make
+
+# check the connection and the chip (signature should be 0x1e9704)
+avrdude -c usbasp -p m1281 -B 10
+
+# write and verify
+avrdude -c usbasp -p m1281 -B 10 -U flash:w:freecut.hex:i
+```
+
+Replace `usbasp` with your programmer (`avrispmkII`, or `arduino -P /dev/ttyACM0 -b 19200` for ArduinoISP). `-B 10` slows the ISP clock, which helps with long jumper wires.
+
+**Don't change the fuses.** The machine already runs with them, and a wrong clock or SPIEN fuse can lock out ISP. To check them without changing anything: `avrdude -c usbasp -p m1281 -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h`.
 
 
 ## Expression Firmware
