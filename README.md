@@ -48,14 +48,19 @@ This needs the Freecut firmware from this repo: it listens on both the USB port 
 
 ### Wiring
 
-J5's original connections, from `docs/hackNotes.PDF` (page 5). Verify on your board with a continuity meter before connecting anything:
+Four signals connect the ESP32 to J5: two for serial (sending jobs) and two more that let the ESP32 also program the ATmega's flash, so the cutter firmware can be updated from the web page. The ATmega runs at 5 V and the ESP32 is **not** 5 V tolerant, so every signal goes through a **4-channel bidirectional level shifter** (the common BSS138 board): LV side to the ESP32's 3V3, HV side to the cutter's 5 V. A resistor divider isn't enough, because SCK and RST have to work in both directions.
 
-| J5 pin | Signal | ESP32-S3 SuperMini | Notes |
-|---|---|---|---|
-| 1 | PDO = PE1 = TXD0 (cutter sends), via 150 Ω R10 | GPIO5 (RX) | **Through a divider**: 1 kΩ in series, 2 kΩ to GND. The ATmega runs at 5 V; the ESP32 is not 5 V tolerant. Should read ~150 Ω to ATmega pin 3. |
-| 4 | PDI = PE0 = RXD0 (cutter receives), via 150 Ω R12 | GPIO6 (TX) | 3.3 V is just above the ATmega's 3.0 V input-high threshold. Should read ~150 Ω to ATmega pin 2. |
-| 6 | GND | GND | |
-| 2 | VCC, via R11 | 5V, *only if R11 is a few ohms or less* | WiFi bursts draw up to ~350 mA. If R11 is larger, take 5 V from elsewhere on the board. |
+| ESP32-S3 SuperMini | Shifter | J5 pin | Signal | Used for |
+|---|---|---|---|---|
+| GPIO5 | LV1 ↔ HV1 | 1 | PDO = PE1 = TXD0 | Serial from the cutter; ISP MISO |
+| GPIO6 | LV2 ↔ HV2 | 4 | PDI = PE0 = RXD0 | Serial to the cutter; ISP MOSI |
+| GPIO7 | LV3 ↔ HV3 | 3 | SCK | ISP clock. Left high-impedance otherwise, because the ATmega drives SCK for its display. |
+| GPIO8 | LV4 ↔ HV4 | 5 | RST | ISP reset. Only ever pulled low; the cutter's pull-up holds it high. |
+| 3V3 | LV | | | Shifter low side |
+| 5V | HV | 2 or 10 | VCC / VTref | Shifter high side; also powers the ESP32 if J5 can supply ~350 mA WiFi peaks. If not, take 5 V from elsewhere on the board. |
+| GND | GND | 6 | GND | |
+
+Pins are set in `esp32-firmware/platformio.ini`. Without GPIO7/GPIO8 wired, jobs still work; only firmware flashing from the web page doesn't.
 
 J5 physical layout, looking at the header with the notch at the top (tested on a working machine):
 
@@ -69,7 +74,7 @@ J5 physical layout, looking at the header with the notch at the top (tested on a
  2 VCC  4 PDI  6 GND  8 N/A  10 VTref
 ```
 
-If the cartridge cable plugs into J5, unplug it while the ESP32 is connected. Unplug the ESP32 from J5 while flashing the ATmega: the programmer uses the same pins. Pins are set in `esp32-firmware/platformio.ini`.
+If the cartridge cable plugs into J5, unplug it while the ESP32 is connected. To use an external programmer instead of the bridge, unplug the ESP32 from J5 first: they share the same pins.
 
 ### Flashing and setup
 
@@ -85,6 +90,18 @@ The page has no login, so anyone on the same network can send cuts.
 
 
 ## Flashing the Cutter Firmware
+
+### From the WiFi bridge (easiest)
+
+With the bridge wired to J5 as above, including SCK and RST:
+
+1. Open http://freecut.local and, under **Cutter firmware**, press **Check connection**. It briefly resets the cutter and reports the chip's signature and fuses without changing anything. It should say ATmega1281, signature 0x1E9704.
+2. Press **Flash .hex…** and choose `freecut.hex`, either built with `make` in `freecut-firmware/` or downloaded from a `freecut-fw/v*` release. Confirm.
+3. The bridge checks the chip and the whole file before erasing anything, then writes and verifies it, which takes about 30 seconds. The cutter restarts, and its banner appears under **Cutter says**.
+
+The bridge never changes the fuses. If a flash fails partway, the cutter won't run until a flash succeeds, but programming doesn't depend on the old firmware, so just flash again.
+
+### With an external programmer
 
 The ATmega1281 is programmed over ISP through header J5 (layout above). Any AVR ISP programmer that avrdude supports will do: a USBasp, an AVRISP mkII, or an Arduino Uno running the ArduinoISP sketch. Note that J5 is **not** the standard 6- or 10-pin AVR ISP layout, so connect it with jumper wires. On the ATmega1281 the ISP data lines are PDI/PDO, not the MOSI/MISO pins:
 

@@ -17,7 +17,7 @@ body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
 header{display:flex;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--card)}
 h1{font-size:17px;margin:0;letter-spacing:.2px}
 .pill{font-size:13px;padding:3px 10px;border-radius:99px;background:var(--line);color:var(--ink)}
-.pill.cutting{background:var(--accent);color:#fff}.pill.done{background:var(--done);color:#fff}.pill.paused,.pill.stopped{background:var(--warn);color:#fff}
+.pill.cutting,.pill.flashing{background:var(--accent);color:#fff}.pill.done{background:var(--done);color:#fff}.pill.paused,.pill.stopped{background:var(--warn);color:#fff}
 main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;max-width:1100px;margin:0 auto;padding:20px}
 @media (max-width:820px){main{grid-template-columns:1fr}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
@@ -34,6 +34,7 @@ button:disabled{opacity:.45;cursor:default}
 .bar{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin-top:14px}
 .bar>div{height:100%;width:0;background:var(--accent);transition:width .4s}
 .note{color:var(--muted);font-size:13px;margin:10px 0 0}
+.note.bad{color:var(--cut)}
 .err{color:var(--cut);font-size:13px;margin:10px 0 0;min-height:1em}
 pre{margin:0;max-height:160px;overflow:auto;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;color:var(--muted)}
 input{width:100%;font:inherit;padding:8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);margin:4px 0 10px}
@@ -63,6 +64,14 @@ aside{display:flex;flex-direction:column;gap:20px}
     <div class="card">
       <h2>Cutter says</h2>
       <pre id="log">(nothing yet: it prints its firmware name when powered on)</pre>
+    </div>
+    <div class="card">
+      <h2>Cutter firmware</h2>
+      <p class="note" style="margin:0 0 4px">Programs the cutter's ATmega over J5. The cutter stops while this runs and restarts afterwards.</p>
+      <div class="row"><button id="ispcheck">Check connection</button><button id="ispflash">Flash .hex…</button></div>
+      <input id="hexfile" type="file" accept=".hex" hidden>
+      <div class="bar"><div id="ispprog"></div></div>
+      <p class="note" id="ispmsg"></p>
     </div>
     <div class="card">
       <h2>WiFi</h2>
@@ -154,14 +163,19 @@ async function post(path) {
 let lastState = '';
 async function poll() {
   try { status = await (await fetch('/status')).json(); } catch { $('pill').textContent = 'offline'; $('pill').className = 'pill'; return; }
-  const st = status.paused ? 'paused' : status.state;
-  const label = {empty: 'no job', ready: 'ready', cutting: 'sending', paused: 'cutter busy', done: 'sent', stopped: 'stopped'}[st] || st;
+  const isp = status.isp || {}, flashing = isp.state === 'working';
+  const st = flashing ? 'flashing' : status.paused ? 'paused' : status.state;
+  const label = {flashing: 'flashing cutter', empty: 'no job', ready: 'ready', cutting: 'sending', paused: 'cutter busy', done: 'sent', stopped: 'stopped'}[st] || st;
   $('pill').textContent = label; $('pill').className = 'pill ' + st;
   showInfo(status.job);
   const pct = status.total ? Math.min(100, 100 * status.sent / status.total) : 0;
   $('prog').style.width = pct + '%';
   $('progtext').textContent = status.total ? `${pct.toFixed(0)}% sent to the cutter` : '';
-  $('cut').disabled = !['ready', 'done', 'stopped'].includes(status.state);
+  $('cut').disabled = flashing || !['ready', 'done', 'stopped'].includes(status.state);
+  $('ispmsg').textContent = isp.message || '';
+  $('ispmsg').className = 'note' + (isp.state === 'error' ? ' bad' : '');
+  $('ispprog').style.width = isp.total ? (100 * isp.done / isp.total) + '%' : (isp.state === 'ok' ? '100%' : '0');
+  $('ispcheck').disabled = $('ispflash').disabled = flashing || status.state === 'cutting';
   $('stop').disabled = status.state !== 'cutting';
   $('log').textContent = status.cutter_log || '(nothing yet: it prints its firmware name when powered on)';
   const w = status.wifi || {};
@@ -177,6 +191,19 @@ $('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over'
 $('drop').ondragleave = () => $('drop').classList.remove('over');
 $('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); e.dataTransfer.files[0] && upload(e.dataTransfer.files[0]); };
 $('cut').onclick = () => post('/cut');
+$('ispcheck').onclick = () => post('/firmware/check');
+$('ispflash').onclick = () => $('hexfile').click();
+$('hexfile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  $('ispmsg').textContent = 'Uploading ' + f.name + '…';
+  const fd = new FormData(); fd.append('hex', f, f.name);
+  const r = await fetch('/firmware', {method: 'POST', body: fd});
+  const j = await r.json().catch(() => ({error: 'upload failed'}));
+  if (!r.ok) { $('ispmsg').textContent = j.error || 'upload failed'; $('ispmsg').className = 'note bad'; return; }
+  if (!confirm(`Flash ${f.name} (${(j.bytes / 1024).toFixed(1)} KB) to the cutter?\n\nThe cutter stops, its flash is erased and reprogrammed, then it restarts.`)) { $('ispmsg').textContent = ''; return; }
+  post('/firmware/flash');
+};
 $('stop').onclick = () => post('/stop');
 $('wifiform').onsubmit = async e => {
   e.preventDefault();

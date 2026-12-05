@@ -2,7 +2,8 @@
 //
 // Serves a web page for uploading .fcj jobs (docs/fcj-format.md), checks them,
 // and streams the HPGL body to the cutter's ATmega UART0 (via J5) at 9600 baud,
-// honouring its XON/XOFF flow control.
+// honouring its XON/XOFF flow control. With SCK and RESET wired too, it also
+// programs the ATmega's flash over ISP from an uploaded .hex.
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -13,6 +14,11 @@
 #include <WiFi.h>
 #include <mbedtls/sha256.h>
 
+#include <map>
+#include <mutex>
+#include <vector>
+
+#include "avr_isp.h"
 #include "web_ui.h"
 
 #ifndef CUTTER_RX_PIN
@@ -20,6 +26,12 @@
 #endif
 #ifndef CUTTER_TX_PIN
 #define CUTTER_TX_PIN 6
+#endif
+#ifndef CUTTER_SCK_PIN
+#define CUTTER_SCK_PIN 7
+#endif
+#ifndef CUTTER_RST_PIN
+#define CUTTER_RST_PIN 8
 #endif
 
 static const uint32_t CUTTER_BAUD = 9600;
@@ -31,6 +43,8 @@ static const size_t CHUNK = 16;
 static const size_t MAX_HEADER = 4096;
 static const char *JOB_PATH = "/job.fcj";
 static const char *TMP_PATH = "/upload.tmp";
+static const char *FW_PATH = "/cutter.hex";
+static const char *FW_TMP_PATH = "/cutter.tmp";
 static const char *HOSTNAME = "freecut";
 static const char *SETUP_AP = "Freecut-Setup";
 
@@ -62,6 +76,27 @@ static volatile bool startRequested = false;
 static volatile bool stopRequested = false;
 static bool apMode = false;
 
+// Programming the cutter's ATmega over ISP. Run by the cutter task, since it
+// has to take the UART pins.
+enum class IspOp : uint8_t { None, Check, Flash };
+static volatile IspOp ispRequested = IspOp::None;
+static volatile bool ispRunning = false;
+struct IspStatus {
+  String state = "idle";  // idle, working, ok, error
+  String message;
+  uint32_t done = 0, total = 0;
+};
+static IspStatus ispStatus;
+static std::mutex ispMux;
+
+static void setIsp(const char *state, const String &message, uint32_t done = 0, uint32_t total = 0) {
+  std::lock_guard<std::mutex> lock(ispMux);
+  ispStatus.state = state;
+  ispStatus.message = message;
+  ispStatus.done = done;
+  ispStatus.total = total;
+}
+
 // Text the cutter has printed (boot banner, messages), last LOG_SIZE bytes.
 static const size_t LOG_SIZE = 512;
 static char cutterLog[LOG_SIZE];
@@ -90,6 +125,82 @@ static String readLog() {
 
 // ------------------------------------------------------------------ cutter
 
+// Talks to the ATmega over ISP. Holds it in reset throughout, so the cutter
+// stops and restarts afterwards. Nothing is erased until the chip has
+// answered with the right signature and the whole .hex has parsed.
+static void runIsp(IspOp op) {
+  setIsp("working", "Connecting to the ATmega...");
+  cutter.end();
+  avr::Isp isp(CUTTER_RX_PIN, CUTTER_TX_PIN, CUTTER_SCK_PIN, CUTTER_RST_PIN);
+  auto finish = [&](const char *st, const String &msg, uint32_t done = 0, uint32_t total = 0) {
+    isp.end();  // releases RESET; the ATmega boots
+    cutter.begin(CUTTER_BAUD, SERIAL_8N1, CUTTER_RX_PIN, CUTTER_TX_PIN);  // in time for its banner
+    setIsp(st, msg, done, total);
+  };
+
+  if (!isp.begin()) {
+    finish("error", "No answer from the ATmega. Check the J5 wiring (PDO, PDI, SCK, RST, GND) "
+                    "and that the cutter is plugged in. Nothing was changed.");
+    return;
+  }
+  uint32_t sig = isp.signature();
+  avr::Fuses fz = isp.fuses();
+  char info[120];
+  snprintf(info, sizeof info, "signature 0x%06lX, fuses low 0x%02X high 0x%02X extended 0x%02X, lock 0x%02X",
+           (unsigned long)sig, fz.low, fz.high, fz.extended, fz.lock);
+  if (sig != avr::ATMEGA1281_SIGNATURE) {
+    finish("error", String("Unexpected chip (") + info + "); expected 0x1E9704 for an ATmega1281. Nothing was changed.");
+    return;
+  }
+  if (op == IspOp::Check) {
+    finish("ok", String("Connected to the ATmega1281: ") + info + ".");
+    return;
+  }
+
+  // Build every page in memory first so a bad file can't leave the chip half-erased.
+  std::map<uint32_t, std::vector<uint8_t>> pages;
+  String err;
+  File f = LittleFS.open(FW_PATH, "r");
+  bool parsed = f && avr::parseHex(f, [&](uint32_t addr, const uint8_t *data, uint8_t len) {
+    for (uint8_t i = 0; i < len; i++, addr++) {
+      auto &page = pages[addr & ~(uint32_t)(avr::PAGE_BYTES - 1)];
+      if (page.empty()) page.assign(avr::PAGE_BYTES, 0xFF);
+      page[addr % avr::PAGE_BYTES] = data[i];
+    }
+  }, err);
+  f.close();
+  if (!parsed || pages.empty()) {
+    finish("error", "Firmware file problem: " + (parsed ? String("no data") : err) + ". Nothing was changed.");
+    return;
+  }
+
+  uint32_t total = pages.size() * 2, done = 0;
+  setIsp("working", "Erasing...", done, total);
+  isp.chipErase();
+  setIsp("working", "Writing...", done, total);
+  for (auto &p : pages) {
+    isp.writePage(p.first, p.second.data());
+    setIsp("working", "Writing...", ++done, total);
+    vTaskDelay(1);  // let the web server answer status polls
+  }
+  setIsp("working", "Verifying...", done, total);
+  uint8_t readBack[avr::PAGE_BYTES];
+  for (auto &p : pages) {
+    isp.readPage(p.first, readBack);
+    if (memcmp(readBack, p.second.data(), avr::PAGE_BYTES) != 0) {
+      char msg[120];
+      snprintf(msg, sizeof msg, "Verify failed at 0x%05lX. Flash again; if it keeps failing, check the wiring.",
+               (unsigned long)p.first);
+      finish("error", msg, done, total);
+      return;
+    }
+    setIsp("working", "Verifying...", ++done, total);
+    vTaskDelay(1);
+  }
+  finish("ok", "Flashed and verified " + String(pages.size() * avr::PAGE_BYTES / 1024.0, 1) +
+               " KB. The cutter has restarted.", done, total);
+}
+
 // Owns the cutter UART and, while cutting, the job file. Web handlers only
 // set startRequested / stopRequested.
 static void cutterTask(void *) {
@@ -101,6 +212,14 @@ static void cutterTask(void *) {
       if (c == XOFF) cutterPaused = true;
       else if (c == XON) cutterPaused = false;
       else logByte((uint8_t)c);
+    }
+
+    if (ispRequested != IspOp::None && state != State::Cutting) {
+      IspOp op = ispRequested;
+      ispRequested = IspOp::None;
+      runIsp(op);
+      ispRunning = false;
+      continue;
     }
 
     if (startRequested) {
@@ -224,7 +343,7 @@ static void sendError(int code, const String &msg) {
   sendJson(code, doc);
 }
 
-static bool busy() { return state == State::Cutting || startRequested; }
+static bool busy() { return state == State::Cutting || startRequested || ispRunning; }
 
 static File uploadFile;
 static bool uploadRejected = false;
@@ -247,7 +366,7 @@ static void handleUploadData() {
 
 static void handleUploadDone() {
   if (uploadRejected) {
-    sendError(busy() ? 409 : 507, busy() ? "a job is cutting; stop it first" : "out of storage space");
+    sendError(busy() ? 409 : 507, busy() ? "the cutter is busy (cutting or being flashed)" : "out of storage space");
     return;
   }
   Job candidate;
@@ -266,6 +385,62 @@ static void handleUploadDone() {
   sendJson(200, doc);
 }
 
+static File fwFile;
+static bool fwRejected = false;
+
+static void handleFirmwareData() {
+  HTTPUpload &up = server.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    fwRejected = ispRunning;
+    if (!fwRejected) fwFile = LittleFS.open(FW_TMP_PATH, "w");
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (fwFile && fwFile.write(up.buf, up.currentSize) != up.currentSize) {
+      fwFile.close();
+      LittleFS.remove(FW_TMP_PATH);
+      fwRejected = true;
+    }
+  } else if (up.status == UPLOAD_FILE_END || up.status == UPLOAD_FILE_ABORTED) {
+    if (fwFile) fwFile.close();
+  }
+}
+
+// Stores and checks an uploaded .hex. Flashing is a separate request so the
+// page can ask for confirmation in between.
+static void handleFirmwareUploadDone() {
+  if (fwRejected) { sendError(409, "the cutter is being flashed"); return; }
+  File f = LittleFS.open(FW_TMP_PATH, "r");
+  uint32_t bytes = 0, top = 0;
+  String err;
+  bool ok = f && avr::parseHex(f, [&](uint32_t addr, const uint8_t *, uint8_t len) {
+    bytes += len;
+    top = max(top, addr + len);
+  }, err);
+  f.close();
+  if (!ok || bytes == 0) {
+    LittleFS.remove(FW_TMP_PATH);
+    sendError(400, ok ? "the file has no data" : err);
+    return;
+  }
+  LittleFS.remove(FW_PATH);
+  LittleFS.rename(FW_TMP_PATH, FW_PATH);
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["bytes"] = bytes;
+  doc["top"] = top;
+  sendJson(200, doc);
+}
+
+static void requestIsp(IspOp op) {
+  if (busy() || ispRequested != IspOp::None) { sendError(409, "the cutter is busy (cutting or being flashed)"); return; }
+  if (op == IspOp::Flash && !LittleFS.exists(FW_PATH)) { sendError(409, "upload a .hex first"); return; }
+  setIsp("working", "Starting...");
+  ispRunning = true;
+  ispRequested = op;
+  JsonDocument doc;
+  doc["ok"] = true;
+  sendJson(200, doc);
+}
+
 static void handleStatus() {
   JsonDocument doc;
   doc["state"] = stateName(state);
@@ -276,6 +451,14 @@ static void handleStatus() {
     doc["job"] = serialized(job.meta);
   }
   doc["cutter_log"] = readLog();
+  {
+    std::lock_guard<std::mutex> lock(ispMux);
+    JsonObject isp = doc["isp"].to<JsonObject>();
+    isp["state"] = ispStatus.state;
+    isp["message"] = ispStatus.message;
+    isp["done"] = ispStatus.done;
+    isp["total"] = ispStatus.total;
+  }
   JsonObject wifi = doc["wifi"].to<JsonObject>();
   wifi["mode"] = apMode ? "setup" : "station";
   wifi["ssid"] = apMode ? String(SETUP_AP) : WiFi.SSID();
@@ -360,10 +543,15 @@ static void startWifi() {
 
 void setup() {
   Serial.begin(115200);
+  // RESET and SCK stay high-impedance unless programming: the cutter's pull-up
+  // holds RESET high, and the ATmega drives SCK itself for its display.
+  pinMode(CUTTER_RST_PIN, INPUT);
+  pinMode(CUTTER_SCK_PIN, INPUT);
   cutter.begin(CUTTER_BAUD, SERIAL_8N1, CUTTER_RX_PIN, CUTTER_TX_PIN);
 
   if (!LittleFS.begin(true)) Serial.println("LittleFS mount failed");
   LittleFS.remove(TMP_PATH);
+  LittleFS.remove(FW_TMP_PATH);
   loadSavedJob();
 
   xTaskCreatePinnedToCore(cutterTask, "cutter", 4096, nullptr, 2, nullptr, 1);
@@ -377,6 +565,9 @@ void setup() {
   server.on("/cut", HTTP_POST, handleCut);
   server.on("/stop", HTTP_POST, handleStop);
   server.on("/wifi", HTTP_POST, handleWifiSave);
+  server.on("/firmware", HTTP_POST, handleFirmwareUploadDone, handleFirmwareData);
+  server.on("/firmware/flash", HTTP_POST, [] { requestIsp(IspOp::Flash); });
+  server.on("/firmware/check", HTTP_POST, [] { requestIsp(IspOp::Check); });
   server.onNotFound([] { sendError(404, "not found"); });
   server.begin();
 }
