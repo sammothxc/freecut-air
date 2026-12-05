@@ -1,7 +1,7 @@
 /*
  * main.c
  * 
- * FreeExpression firmware, main program
+ * Freecut Air firmware, main program (forked from FreeExpression)
  *
  * This source original developed by  https://github.com/Arlet/Freecut
  *
@@ -63,6 +63,7 @@ void setup(void)
 	
 	usb_puts("\f");
 	usb_puts(VERSION);
+	usb_puts("\r\n");
 
 }
 

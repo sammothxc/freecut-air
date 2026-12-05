@@ -17,5 +17,6 @@
  * along with FreeExpression. If not, see http://www.gnu.org/licenses/.
  *
  */
-#define VERSION "FreeExpression v0.3g"
+// Printed on both serial ports at power-on. Bump with each freecut-fw/v* release.
+#define VERSION "Freecut Air v0.1.0"
 
