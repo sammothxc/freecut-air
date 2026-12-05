@@ -31,12 +31,13 @@
 
 #define ENABLE_XONXOFF
 
-  #define UART1_RECEIVE_INTERRUPT   USART1_RX_vect
-  #define UART1_TRANSMIT_INTERRUPT  USART1_UDRE_vect
-  #define UART1_STATUS   UCSR1A
-  #define UART1_CONTROL  UCSR1B
-  #define UART1_DATA     UDR1
-  #define UART1_UDRIE    UDRIE1
+// Ports, indexes into serial.c's port table
+#define SERIAL_USB   0   // UART1, to the FTDI USB chip
+#define SERIAL_WIFI  1   // UART0 (PE0/PE1 = PDI/PDO on J5), to the ESP32 bridge
+#define SERIAL_PORTS 2
+
+// Quiet time (in 25 Hz ticks) before input may switch to the other port
+#define SERIAL_SWITCH_TICKS 25
 
 #ifndef RX_BUFFER_SIZE
   #define RX_BUFFER_SIZE 128
@@ -60,11 +61,14 @@
 
 void serial_init(void);
 
-// Writes one byte to the TX serial buffer. Called by main program.
+// Writes one byte to every port's TX buffer. Called by main program.
 void serial_write(uint8_t data);
 
-// Fetches the first byte in the serial read buffer. Called by main program.
+// Fetches the next input byte from the active port. Called by main program.
 uint8_t serial_read(void);
+
+// Call at 25 Hz; times how long the active port has been quiet.
+void serial_tick(void);
 
 // Reset and empty data in read buffer. Used by e-stop and reset.
 void serial_reset_read_buffer(void);

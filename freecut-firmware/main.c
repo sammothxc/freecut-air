@@ -38,6 +38,7 @@
 #include "dial.h"
 #include "hpgl.h"
 #include "display.h"
+#include "serial.h"
 void setup(void);
 
 
@@ -78,6 +79,7 @@ int main( void )
 		{
 			flag_25Hz = 0;
 			
+			serial_tick( ); // lets input switch between USB and WiFi ports
 			dial_poll( );  // polls the dials and processes their state
 			keypad_poll( ); // polls the keypad and executes functions
 			//display_update();

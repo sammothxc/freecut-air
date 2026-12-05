@@ -40,6 +40,38 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 Every shape's outline is cut regardless of fill or stroke. Text must be converted to paths first. Run `fcj-export.py --help` for scaling, placement and overcut options.
 
 
+## WiFi Bridge (ESP32-S3 SuperMini)
+
+The bridge sits inside the cutter on the ATmega's second serial port, UART0. Its two lines are the ISP programming pins PDI/PDO, which come out on header **J5**, where the cartridge cable connects. The ESP32 serves a web page for dropping in `.fcj` files and streams them to the cutter with XON/XOFF flow control.
+
+This needs the Freecut firmware from this repo: it listens on both the USB port (UART1) and J5 (UART0), taking input from one at a time, and sends its output to both. Firmware that only listens on UART1 won't see the bridge.
+
+### Wiring
+
+J5's original connections, from `docs/hackNotes.PDF` (page 5). Verify on your board with a continuity meter before connecting anything:
+
+| J5 pin | Signal | ESP32-S3 SuperMini | Notes |
+|---|---|---|---|
+| 1 | PDO = PE1 = TXD0 (cutter sends), via 150 Ω R10 | GPIO5 (RX) | **Through a divider**: 1 kΩ in series, 2 kΩ to GND. The ATmega runs at 5 V; the ESP32 is not 5 V tolerant. Should read ~150 Ω to ATmega pin 3. |
+| 4 | PDI = PE0 = RXD0 (cutter receives), via 150 Ω R12 | GPIO6 (TX) | 3.3 V is just above the ATmega's 3.0 V input-high threshold. Should read ~150 Ω to ATmega pin 2. |
+| 6 | GND | GND | |
+| 2 | VCC, via R11 | 5V, *only if R11 is a few ohms or less* | WiFi bursts draw up to ~350 mA. If R11 is larger, take 5 V from elsewhere on the board. |
+
+Unplug the ESP32 from J5 while flashing the ATmega: the programmer uses the same pins. Pins are set in `esp32-firmware/platformio.ini`.
+
+### Flashing and setup
+
+```
+cd esp32-firmware
+pio run -t upload        # S3 over its USB-C port
+pio device monitor       # optional: shows its address
+```
+
+On first boot (or when the saved network can't be reached) it starts an open access point, **Freecut-Setup**. Join it, open http://192.168.4.1, and enter your WiFi details under WiFi. After it restarts, it's at http://freecut.local.
+
+The page has no login, so anyone on the same network can send cuts.
+
+
 ## Flashing
 
 
