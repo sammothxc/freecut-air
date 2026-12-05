@@ -57,7 +57,14 @@ J5's original connections, from `docs/hackNotes.PDF` (page 5). Verify on your bo
 | 6 | GND | GND | |
 | 2 | VCC, via R11 | 5V, *only if R11 is a few ohms or less* | WiFi bursts draw up to ~350 mA. If R11 is larger, take 5 V from elsewhere on the board. |
 
-Unplug the ESP32 from J5 while flashing the ATmega: the programmer uses the same pins. Pins are set in `esp32-firmware/platformio.ini`.
+Physical layout, from `docs/CricutExpressionISP.jpg` and `docs/CricutExpressionJtag.jpg` (board oriented as in those photos, J5 at the bottom edge). Pin 1 is top right and numbering runs right to left in pairs; this is inferred from the photos marking GND (pin 6) and VTref (pin 2), so confirm it with a meter:
+
+```
+ 9   7   5   3   1      1 PDO/TXD0   3 SCK   5 RESET
+10   8   6   4   2      2 VCC        4 PDI/RXD0   6 GND
+```
+
+If the cartridge cable plugs into J5, unplug it while the ESP32 is connected. Unplug the ESP32 from J5 while flashing the ATmega: the programmer uses the same pins. Pins are set in `esp32-firmware/platformio.ini`.
 
 ### Flashing and setup
 

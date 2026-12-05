@@ -75,12 +75,19 @@ def main() -> int:
     try:
         lines = body.splitlines(keepends=True)
         start = time.monotonic()
+        tty = sys.stdout.isatty()
+        next_pct = 25
         for i, line in enumerate(lines, 1):
             ser.write(line)
-            if i % 20 == 0 or i == len(lines):
-                print(f"\rsent {i}/{len(lines)} lines", end="", flush=True)
+            if tty:  # redraw one line in a terminal
+                if i % 20 == 0 or i == len(lines):
+                    print(f"\rsent {i}/{len(lines)} lines", end="", flush=True)
+            elif i * 100 >= next_pct * len(lines):  # plain lines when captured
+                print(f"sent {next_pct}% ({i}/{len(lines)} lines)", flush=True)
+                next_pct += 25
         ser.flush()  # wait for the OS to drain its buffer; XOFF pauses this too
-        print(f"\nall data sent in {time.monotonic()-start:.0f} s; the cutter finishes its queued moves on its own")
+        print(f"{chr(10) if tty else ''}all data sent in {time.monotonic()-start:.0f} s; "
+              "the cutter finishes its queued moves on its own")
     except KeyboardInterrupt:
         print("\nstopped sending. Press Stop on the cutter to abandon the moves it already has.")
         return 130
