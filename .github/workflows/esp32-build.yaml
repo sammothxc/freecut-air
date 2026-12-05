@@ -5,12 +5,12 @@ on:
   #   branches: ["**"]
   #   paths:
   #     - "esp32-firmware/**"
-  #     - ".github/workflows/esp32-build.yml"
+  #     - ".github/workflows/esp32-build.yaml"
   #   tags: ["esp32-fw/v*"]
   # pull_request:
   #   paths:
   #     - "esp32-firmware/**"
-  #     - ".github/workflows/esp32-build.yml"
+  #     - ".github/workflows/esp32-build.yaml"
   workflow_dispatch: {}
 
 permissions:
@@ -56,9 +56,9 @@ jobs:
       - name: Stage release artefacts
         run: |
           mkdir -p artefacts
-          cp .pio/build/esp32dev/firmware.bin artefacts/freecut.bin
-          cp .pio/build/esp32dev/bootloader.bin artefacts/bootloader.bin
-          cp .pio/build/esp32dev/partitions.bin artefacts/partitions.bin
+          cp .pio/build/seeed_xiao_esp32c3/firmware.bin artefacts/freecut.bin
+          cp .pio/build/seeed_xiao_esp32c3/bootloader.bin artefacts/bootloader.bin
+          cp .pio/build/seeed_xiao_esp32c3/partitions.bin artefacts/partitions.bin
 
       - name: Upload build artefacts
         uses: actions/upload-artifact@v4
