@@ -59,7 +59,7 @@ void setup(void)
 	
 	msleep(100);
 	
-	//display_print(VERSION);
+	display_puts((char *)VERSION);	// stays on screen until a key message replaces it
 	
 	usb_puts("\f");
 	usb_puts(VERSION);
