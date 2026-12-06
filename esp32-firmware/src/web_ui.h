@@ -68,10 +68,11 @@ aside{display:flex;flex-direction:column;gap:20px}
     <div class="card">
       <h2>Cutter firmware</h2>
       <p class="note" style="margin:0 0 4px">Programs the cutter's ATmega over J5. The cutter stops while this runs and restarts afterwards.</p>
-      <div class="row"><button id="ispcheck">Check connection</button><button id="ispflash">Flash .hex…</button></div>
+      <div class="row"><button id="ispcheck">Check connection</button><button id="ispbackup">Back up flash</button><button id="ispflash">Flash .hex…</button></div>
       <input id="hexfile" type="file" accept=".hex" hidden>
       <div class="bar"><div id="ispprog"></div></div>
       <p class="note" id="ispmsg"></p>
+      <p class="note" id="ispdl" hidden><a href="/firmware/backup" download="cutter-backup.hex">Download cutter-backup.hex</a></p>
     </div>
     <div class="card">
       <h2>Bridge firmware</h2>
@@ -183,7 +184,8 @@ async function poll() {
   $('ispmsg').textContent = isp.message || '';
   $('ispmsg').className = 'note' + (isp.state === 'error' ? ' bad' : '');
   $('ispprog').style.width = isp.total ? (100 * isp.done / isp.total) + '%' : (isp.state === 'ok' ? '100%' : '0');
-  $('ispcheck').disabled = $('ispflash').disabled = flashing || status.state === 'cutting';
+  $('ispdl').hidden = !isp.backup || flashing;
+  $('ispcheck').disabled = $('ispbackup').disabled = $('ispflash').disabled = flashing || status.state === 'cutting';
   $('stop').disabled = status.state !== 'cutting';
   $('bridgever').textContent = (status.bridge_version || '') + '. Your WiFi settings and the loaded job are kept.';
   $('otabtn').disabled = otaBusy || flashing || status.state === 'cutting';
@@ -203,6 +205,7 @@ $('drop').ondragleave = () => $('drop').classList.remove('over');
 $('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); e.dataTransfer.files[0] && upload(e.dataTransfer.files[0]); };
 $('cut').onclick = () => post('/cut');
 $('ispcheck').onclick = () => post('/firmware/check');
+$('ispbackup').onclick = () => post('/firmware/backup');
 $('ispflash').onclick = () => $('hexfile').click();
 $('hexfile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
@@ -212,7 +215,8 @@ $('hexfile').onchange = async e => {
   const r = await fetch('/firmware', {method: 'POST', body: fd});
   const j = await r.json().catch(() => ({error: 'upload failed'}));
   if (!r.ok) { $('ispmsg').textContent = j.error || 'upload failed'; $('ispmsg').className = 'note bad'; return; }
-  if (!confirm(`Flash ${f.name} (${(j.bytes / 1024).toFixed(1)} KB) to the cutter?\n\nThe cutter stops, its flash is erased and reprogrammed, then it restarts.`)) { $('ispmsg').textContent = ''; return; }
+  const warn = status.isp && status.isp.backup ? '' : '\n\nNo backup of the current firmware has been taken: press Back up flash first to be able to undo this.';
+  if (!confirm(`Flash ${f.name} (${(j.bytes / 1024).toFixed(1)} KB) to the cutter?\n\nThe cutter stops, its flash is erased and reprogrammed, then it restarts.` + warn)) { $('ispmsg').textContent = ''; return; }
   post('/firmware/flash');
 };
 $('stop').onclick = () => post('/stop');

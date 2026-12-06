@@ -51,6 +51,7 @@ static const char *JOB_PATH = "/job.fcj";
 static const char *TMP_PATH = "/upload.tmp";
 static const char *FW_PATH = "/cutter.hex";
 static const char *FW_TMP_PATH = "/cutter.tmp";
+static const char *BACKUP_PATH = "/cutter-backup.hex";
 static const char *HOSTNAME = "freecut";
 static const char *SETUP_AP = "Freecut-Setup";
 
@@ -84,7 +85,7 @@ static bool apMode = false;
 
 // Programming the cutter's ATmega over ISP. Run by the cutter task, since it
 // has to take the UART pins.
-enum class IspOp : uint8_t { None, Check, Flash };
+enum class IspOp : uint8_t { None, Check, Flash, Backup };
 static volatile IspOp ispRequested = IspOp::None;
 static volatile bool ispRunning = false;
 struct IspStatus {
@@ -160,6 +161,60 @@ static void runIsp(IspOp op) {
   }
   if (op == IspOp::Check) {
     finish("ok", String("Connected to the ATmega1281: ") + info + ".");
+    return;
+  }
+  if (op == IspOp::Backup) {
+    // Every page is read twice and must match, so a glitch on the bit-banged
+    // link can't slip into the backup. Erased (all 0xFF) pages are left out.
+    LittleFS.remove(BACKUP_PATH);
+    File out = LittleFS.open(BACKUP_PATH, "w");
+    if (!out) { finish("error", "Could not create the backup file. Nothing was changed."); return; }
+    auto record = [&](uint8_t type, uint16_t addr, const uint8_t *d, uint8_t n) {
+      uint8_t sum = n + (addr >> 8) + (addr & 0xFF) + type;
+      char line[48];
+      int k = snprintf(line, sizeof line, ":%02X%04X%02X", n, addr, type);
+      for (uint8_t i = 0; i < n; i++) { k += snprintf(line + k, sizeof line - k, "%02X", d[i]); sum += d[i]; }
+      snprintf(line + k, sizeof line - k, "%02X\n", (uint8_t)-sum);
+      out.print(line);
+    };
+    const uint32_t pagesTotal = avr::FLASH_BYTES / avr::PAGE_BYTES;
+    uint8_t a[avr::PAGE_BYTES], b[avr::PAGE_BYTES];
+    uint32_t used = 0, segment = UINT32_MAX;
+    for (uint32_t page = 0; page < pagesTotal; page++) {
+      uint32_t addr = page * avr::PAGE_BYTES;
+      bool same = false;
+      for (int attempt = 0; attempt < 3 && !same; attempt++) {
+        isp.readPage(addr, a);
+        isp.readPage(addr, b);
+        same = memcmp(a, b, sizeof a) == 0;
+      }
+      if (!same) {
+        out.close();
+        LittleFS.remove(BACKUP_PATH);
+        char msg[120];
+        snprintf(msg, sizeof msg, "Reads of 0x%05lX kept disagreeing; check the wiring. Nothing was changed.", (unsigned long)addr);
+        finish("error", msg, page, pagesTotal);
+        return;
+      }
+      bool erased = true;
+      for (uint8_t v : a) if (v != 0xFF) { erased = false; break; }
+      if (!erased) {
+        used++;
+        if (addr >> 16 != segment) {
+          segment = addr >> 16;
+          uint8_t ext[2] = {(uint8_t)(segment >> 8), (uint8_t)segment};
+          record(0x04, 0, ext, 2);
+        }
+        for (uint16_t i = 0; i < avr::PAGE_BYTES; i += 16) record(0x00, (addr + i) & 0xFFFF, a + i, 16);
+      }
+      setIsp("working", "Reading flash...", page + 1, pagesTotal);
+      if (page % 8 == 0) vTaskDelay(1);
+    }
+    record(0x01, 0, nullptr, 0);
+    out.close();
+    finish("ok", String("Backed up ") + used * avr::PAGE_BYTES / 1024 + " KB of flash (" + info +
+                 "). Download it and keep it: flashing it back restores the cutter exactly as it is now.",
+           pagesTotal, pagesTotal);
     return;
   }
 
@@ -518,6 +573,7 @@ static void handleStatus() {
     isp["message"] = ispStatus.message;
     isp["done"] = ispStatus.done;
     isp["total"] = ispStatus.total;
+    isp["backup"] = LittleFS.exists(BACKUP_PATH);
   }
   JsonObject wifi = doc["wifi"].to<JsonObject>();
   wifi["mode"] = apMode ? "setup" : "station";
@@ -634,6 +690,14 @@ void setup() {
   server.on("/firmware", HTTP_POST, handleFirmwareUploadDone, handleFirmwareData);
   server.on("/firmware/flash", HTTP_POST, [] { requestIsp(IspOp::Flash); });
   server.on("/firmware/check", HTTP_POST, [] { requestIsp(IspOp::Check); });
+  server.on("/firmware/backup", HTTP_POST, [] { requestIsp(IspOp::Backup); });
+  server.on("/firmware/backup", HTTP_GET, [] {
+    File f = LittleFS.open(BACKUP_PATH, "r");
+    if (!f) { sendError(404, "no backup yet"); return; }
+    server.sendHeader("Content-Disposition", "attachment; filename=\"cutter-backup.hex\"");
+    server.streamFile(f, "application/octet-stream");
+    f.close();
+  });
   server.on("/update", HTTP_POST, handleUpdateDone, handleUpdateData);
   server.onNotFound([] { sendError(404, "not found"); });
   server.begin();
