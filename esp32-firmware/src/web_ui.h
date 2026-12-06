@@ -57,9 +57,9 @@ aside{display:flex;flex-direction:column;gap:20px}
       <dl id="info"><dt>No job loaded</dt><dd></dd></dl>
       <div class="bar"><div id="prog"></div></div>
       <p class="note" id="progtext"></p>
-      <div class="row"><button id="cut" class="primary" disabled>Cut</button><button id="stop" disabled>Stop</button></div>
+      <div class="row"><button id="cut" class="primary" disabled>Cut</button><button id="resume" class="primary" hidden>Resume</button><button id="stop" disabled>Stop</button></div>
       <p class="err" id="err"></p>
-      <p class="note">Load the mat with <b>Load Paper</b> before cutting. If your cutter's firmware ignores the job's speed and pressure, set them on the keypad. Stop here halts sending; press <b>Stop</b> on the cutter to drop moves it has already received.</p>
+      <p class="note">Load the mat with <b>Load Paper</b> before cutting. If your cutter's firmware ignores the job's speed and pressure, set them on the keypad. Stop here finishes the current move, lifts the blade and stops; leave the mat loaded to <b>Resume</b>. Press <b>Stop</b> on the cutter to drop moves it has already received.</p>
     </div>
     <div class="card">
       <h2>Cutter says</h2>
@@ -196,6 +196,9 @@ async function poll() {
   $('ispdl').hidden = !isp.backup || flashing;
   $('ispcheck').disabled = $('ispbackup').disabled = $('ispflash').disabled = flashing || status.state === 'cutting';
   $('stop').disabled = status.state !== 'cutting';
+  $('resume').hidden = !status.resume_at;
+  $('resume').disabled = flashing;
+  if (status.resume_at) $('cut').classList.remove('primary'); else $('cut').classList.add('primary');
   $('bridgever').textContent = (status.bridge_version || '') + '. Your WiFi settings and the loaded job are kept.';
   $('otabtn').disabled = otaBusy || flashing || status.state === 'cutting';
   if (otaBusy === 'restarting') { otaBusy = false; $('otamsg').textContent = 'Updated: now running ' + status.bridge_version; $('otaprog').style.width = '100%'; }
@@ -212,7 +215,8 @@ $('file').onchange = e => e.target.files[0] && upload(e.target.files[0]);
 $('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over'); };
 $('drop').ondragleave = () => $('drop').classList.remove('over');
 $('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); e.dataTransfer.files[0] && upload(e.dataTransfer.files[0]); };
-$('cut').onclick = () => post('/cut');
+$('cut').onclick = () => (!status.resume_at || confirm('Start the job again from the beginning?')) && post('/cut');
+$('resume').onclick = () => post('/cut?from=' + status.resume_at);
 $('ispcheck').onclick = () => post('/firmware/check');
 $('ispbackup').onclick = () => post('/firmware/backup');
 $('ispflash').onclick = () => $('hexfile').click();

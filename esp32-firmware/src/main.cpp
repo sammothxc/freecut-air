@@ -82,6 +82,10 @@ static volatile uint32_t sentBytes = 0;
 static volatile bool cutterPaused = false;
 static volatile bool startRequested = false;
 static volatile bool stopRequested = false;
+// Stop finishes the command being sent, lifts the blade where it is, and
+// remembers where it got to so Resume can carry on from the same byte.
+static volatile uint32_t resumeAt = 0;   // body offset to resume from; 0 = nothing to resume
+static volatile uint32_t startFrom = 0;  // body offset the next start begins at
 static bool apMode = false;
 
 // Programming the cutter's ATmega over ISP. Run by the cutter task, since it
@@ -271,9 +275,33 @@ static void runIsp(IspOp op) {
 
 // Owns the cutter UART and, while cutting, the job file. Web handlers only
 // set startRequested / stopRequested.
+// Follows the HPGL being sent, so a stop knows whether it's between
+// commands and where the blade is.
+struct HpglTracker {
+  char cmd[24];
+  size_t len = 0;
+  long x = -1, y = -1;  // last position sent in a complete PU/PD
+  void reset() { len = 0; x = y = -1; }
+  bool atBoundary() const { return len == 0; }
+  void feed(uint8_t c) {
+    if (c == ';') {
+      cmd[len] = 0;
+      long a, b;
+      if (len > 2 && (cmd[0] == 'P') && (cmd[1] == 'U' || cmd[1] == 'D') && sscanf(cmd + 2, "%ld,%ld", &a, &b) == 2) {
+        x = a;
+        y = b;
+      }
+      len = 0;
+    } else if (c != '\n' && c != '\r' && c != ' ') {
+      if (len < sizeof cmd - 1) cmd[len++] = (char)c;
+    }
+  }
+};
+
 static void cutterTask(void *) {
   File f;
   uint8_t buf[CHUNK];
+  HpglTracker hpgl;
   for (;;) {
     while (cutter.available()) {
       int c = cutter.read();
@@ -293,8 +321,13 @@ static void cutterTask(void *) {
     if (startRequested) {
       startRequested = false;
       f = LittleFS.open(JOB_PATH, "r");
-      if (f && f.seek(job.bodyOffset)) {
-        sentBytes = 0;
+      uint32_t from = startFrom < job.bodyBytes ? startFrom : 0;
+      if (f && f.seek(job.bodyOffset + from)) {
+        sentBytes = from;
+        resumeAt = 0;
+        // On a resume the cutter may be mid-command, so position is unknown
+        // until the next complete PU/PD.
+        hpgl.reset();
         cutterPaused = false;
         stopRequested = false;
         state = State::Cutting;
@@ -305,18 +338,31 @@ static void cutterTask(void *) {
     }
 
     if (state == State::Cutting) {
-      if (stopRequested) {
+      if (stopRequested && hpgl.atBoundary()) {
+        // Between commands: lift the blade in place (a bare PU; is ignored by
+        // the firmware) and remember where to resume.
+        if (hpgl.x >= 0) {
+          char pu[32];
+          snprintf(pu, sizeof pu, "PU%ld,%ld;\n", hpgl.x, hpgl.y);
+          cutter.print(pu);
+          cutter.flush();
+        }
         stopRequested = false;
+        resumeAt = sentBytes < job.bodyBytes ? sentBytes : 0;
         f.close();
         state = State::Stopped;
       } else if (!cutterPaused) {
-        size_t n = f.read(buf, CHUNK);
+        // Normally 16-byte chunks; while stopping, single bytes up to the end
+        // of the current command.
+        size_t n = f.read(buf, stopRequested ? 1 : CHUNK);
         if (n == 0) {
           f.close();
+          stopRequested = false;
           state = State::Done;
         } else {
           cutter.write(buf, n);
           cutter.flush();  // wait until it has left the UART
+          for (size_t i = 0; i < n; i++) hpgl.feed(buf[i]);
           sentBytes += n;
         }
         continue;
@@ -567,6 +613,7 @@ static void handleStatus() {
   doc["state"] = stateName(state);
   doc["paused"] = state == State::Cutting && cutterPaused;
   doc["sent"] = (uint32_t)sentBytes;
+  if (state == State::Stopped && resumeAt) doc["resume_at"] = (uint32_t)resumeAt;
   if (state != State::Empty) {
     doc["total"] = job.bodyBytes;
     doc["job"] = serialized(job.meta);
@@ -604,6 +651,9 @@ static void handleJobBody() {
 static void handleCut() {
   if (state == State::Empty) { sendError(409, "no job loaded"); return; }
   if (busy()) { sendError(409, "already cutting"); return; }
+  // ?from=<body byte> resumes a stopped job; Resume on the page passes resume_at.
+  startFrom = server.hasArg("from") ? (uint32_t)server.arg("from").toInt() : 0;
+  if (startFrom >= job.bodyBytes) { sendError(400, "resume point is past the end of the job"); return; }
   startRequested = true;
   JsonDocument doc;
   doc["ok"] = true;
