@@ -113,6 +113,12 @@ static portMUX_TYPE logMux = portMUX_INITIALIZER_UNLOCKED;
 
 static void logByte(uint8_t c) {
   if (c == '\r') return;
+  if (c == '\f') {  // the cutter's firmware clears the screen as it starts: drop stale output
+    portENTER_CRITICAL(&logMux);
+    logHead = logLen = 0;
+    portEXIT_CRITICAL(&logMux);
+    return;
+  }
   if (c != '\n' && (c < 0x20 || c > 0x7e)) c = '?';
   portENTER_CRITICAL(&logMux);
   cutterLog[logHead] = (char)c;
