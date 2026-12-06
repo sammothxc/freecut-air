@@ -3,13 +3,17 @@
 // Serves a web page for uploading .fcj jobs (docs/fcj-format.md), checks them,
 // and streams the HPGL body to the cutter's ATmega UART0 (via J5) at 9600 baud,
 // honouring its XON/XOFF flow control. With SCK and RESET wired too, it also
-// programs the ATmega's flash over ISP from an uploaded .hex.
+// programs the ATmega's flash over ISP from an uploaded .hex. The bridge's
+// own firmware updates over WiFi too: a .bin from the web page, or ArduinoOTA
+// (pio run -e supermini_s3_ota -t upload).
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <ArduinoOTA.h>
 #include <ESPmDNS.h>
 #include <LittleFS.h>
 #include <Preferences.h>
+#include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include <mbedtls/sha256.h>
@@ -21,17 +25,19 @@
 #include "avr_isp.h"
 #include "web_ui.h"
 
+#define BRIDGE_VERSION "Freecut Air bridge v0.1.0"
+
 #ifndef CUTTER_RX_PIN
-#define CUTTER_RX_PIN 5
+#define CUTTER_RX_PIN 1
 #endif
 #ifndef CUTTER_TX_PIN
-#define CUTTER_TX_PIN 6
+#define CUTTER_TX_PIN 2
 #endif
 #ifndef CUTTER_SCK_PIN
-#define CUTTER_SCK_PIN 7
+#define CUTTER_SCK_PIN 4
 #endif
 #ifndef CUTTER_RST_PIN
-#define CUTTER_RST_PIN 8
+#define CUTTER_RST_PIN 11
 #endif
 
 static const uint32_t CUTTER_BAUD = 9600;
@@ -343,7 +349,10 @@ static void sendError(int code, const String &msg) {
   sendJson(code, doc);
 }
 
-static bool busy() { return state == State::Cutting || startRequested || ispRunning; }
+static volatile bool updating = false;      // bridge firmware being written
+static volatile uint32_t restartAt = 0;     // millis() to restart at, 0 = never
+
+static bool busy() { return state == State::Cutting || startRequested || ispRunning || updating; }
 
 static File uploadFile;
 static bool uploadRejected = false;
@@ -430,6 +439,56 @@ static void handleFirmwareUploadDone() {
   sendJson(200, doc);
 }
 
+// Bridge firmware update from the web page: the .bin streams straight into
+// the spare OTA slot, which only becomes the boot slot if it checks out.
+static String updateError;
+
+static void handleUpdateData() {
+  HTTPUpload &up = server.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    updateError = busy() ? "the cutter is busy (cutting or being flashed)" : "";
+    if (updateError.isEmpty()) {
+      updating = true;
+      if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) updateError = Update.errorString();
+    }
+  } else if (up.status == UPLOAD_FILE_WRITE && updating && updateError.isEmpty()) {
+    if (up.totalSize == 0 && up.currentSize && up.buf[0] != 0xE9) {
+      updateError = "not an ESP32 firmware .bin (use firmware.bin from the build)";
+      Update.abort();
+    } else if (Update.write(up.buf, up.currentSize) != up.currentSize) {
+      updateError = Update.errorString();
+      Update.abort();
+    }
+  } else if (up.status == UPLOAD_FILE_END && updating && updateError.isEmpty()) {
+    if (!Update.end(true)) updateError = Update.errorString();
+  } else if (up.status == UPLOAD_FILE_ABORTED && updating) {
+    Update.abort();
+    updateError = "upload interrupted";
+  }
+}
+
+static void handleUpdateDone() {
+  bool wasUpdating = updating;
+  updating = false;
+  if (!wasUpdating || !updateError.isEmpty()) {
+    sendError(wasUpdating ? 400 : 409, updateError.isEmpty() ? "no firmware received" : updateError);
+    return;
+  }
+  JsonDocument doc;
+  doc["ok"] = true;
+  sendJson(200, doc);
+  restartAt = millis() + 500;  // let the response go out first
+}
+
+static void startOta() {
+  ArduinoOTA.setHostname(HOSTNAME);
+  ArduinoOTA.setMdnsEnabled(false);  // startWifi() already runs mDNS
+  ArduinoOTA.onStart([] { updating = true; });
+  ArduinoOTA.onError([](ota_error_t) { updating = false; });
+  ArduinoOTA.begin();
+  MDNS.enableArduino(3232, false);
+}
+
 static void requestIsp(IspOp op) {
   if (busy() || ispRequested != IspOp::None) { sendError(409, "the cutter is busy (cutting or being flashed)"); return; }
   if (op == IspOp::Flash && !LittleFS.exists(FW_PATH)) { sendError(409, "upload a .hex first"); return; }
@@ -451,6 +510,7 @@ static void handleStatus() {
     doc["job"] = serialized(job.meta);
   }
   doc["cutter_log"] = readLog();
+  doc["bridge_version"] = BRIDGE_VERSION;
   {
     std::lock_guard<std::mutex> lock(ispMux);
     JsonObject isp = doc["isp"].to<JsonObject>();
@@ -548,6 +608,7 @@ void setup() {
   digitalWrite(SHIFTER_LV_PIN, HIGH);
 #endif
   Serial.begin(115200);
+  Serial.println(BRIDGE_VERSION);
   // RESET and SCK stay high-impedance unless programming: the cutter's pull-up
   // holds RESET high, and the ATmega drives SCK itself for its display.
   pinMode(CUTTER_RST_PIN, INPUT);
@@ -573,11 +634,17 @@ void setup() {
   server.on("/firmware", HTTP_POST, handleFirmwareUploadDone, handleFirmwareData);
   server.on("/firmware/flash", HTTP_POST, [] { requestIsp(IspOp::Flash); });
   server.on("/firmware/check", HTTP_POST, [] { requestIsp(IspOp::Check); });
+  server.on("/update", HTTP_POST, handleUpdateDone, handleUpdateData);
   server.onNotFound([] { sendError(404, "not found"); });
   server.begin();
+  startOta();
 }
 
 void loop() {
   server.handleClient();
+  // Only answer PlatformIO's OTA invitations when idle, so an upload can never
+  // cut off a job or a cutter flash part-way: espota then reports no answer.
+  if (!busy() || updating) ArduinoOTA.handle();
+  if (restartAt && (int32_t)(millis() - restartAt) >= 0) ESP.restart();
   delay(1);
 }

@@ -87,7 +87,16 @@ pio device monitor       # optional: shows its address
 
 On first boot (or when the saved network can't be reached) it starts an open access point, **Freecut-Setup**. Join it, open http://192.168.4.1, and enter your WiFi details under WiFi. After it restarts, it's at http://freecut.local.
 
-The page has no login, so anyone on the same network can send cuts.
+The page has no login, so anyone on the same network can send cuts, or update either firmware.
+
+### Updating the bridge over WiFi
+
+The first flash has to be over USB. After that, once it's in the case:
+
+- **From the web page:** build with `pio run`, then under **Bridge firmware** choose `esp32-firmware/.pio/build/supermini_s3/firmware.bin`. It's written to the spare app slot, verified, and only then booted, so a failed or interrupted upload leaves the old firmware running.
+- **From PlatformIO:** `pio run -e supermini_s3_ota -t upload` (uploads to freecut.local; your PC's firewall must allow the bridge to connect back to it).
+
+Both are refused while a job is being sent or the cutter is being flashed. WiFi settings and the loaded job are kept. If a new firmware can't reach your network, the bridge falls back to the **Freecut-Setup** access point as usual, but firmware that crashes at boot needs USB to recover.
 
 
 ## Flashing the Cutter Firmware

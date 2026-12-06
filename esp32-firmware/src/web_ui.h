@@ -74,6 +74,14 @@ aside{display:flex;flex-direction:column;gap:20px}
       <p class="note" id="ispmsg"></p>
     </div>
     <div class="card">
+      <h2>Bridge firmware</h2>
+      <p class="note" id="bridgever" style="margin:0 0 4px"></p>
+      <div class="row"><button id="otabtn">Update bridge (.bin)…</button></div>
+      <input id="binfile" type="file" accept=".bin" hidden>
+      <div class="bar"><div id="otaprog"></div></div>
+      <p class="note" id="otamsg"></p>
+    </div>
+    <div class="card">
       <h2>WiFi</h2>
       <p class="note" id="wifi" style="margin:0 0 8px"></p>
       <details><summary>Change network</summary>
@@ -89,7 +97,7 @@ aside{display:flex;flex-direction:column;gap:20px}
 <script>
 const $ = id => document.getElementById(id);
 const SPI = 400, MAX_Y = 4800;
-let moves = [], bodyLen = 0, status = {};
+let moves = [], bodyLen = 0, status = {}, otaBusy = false;
 
 function parseBody(text) {
   // [{pen:'U'|'D', x, y, end: byte offset just past this command}]
@@ -177,6 +185,9 @@ async function poll() {
   $('ispprog').style.width = isp.total ? (100 * isp.done / isp.total) + '%' : (isp.state === 'ok' ? '100%' : '0');
   $('ispcheck').disabled = $('ispflash').disabled = flashing || status.state === 'cutting';
   $('stop').disabled = status.state !== 'cutting';
+  $('bridgever').textContent = (status.bridge_version || '') + '. Your WiFi settings and the loaded job are kept.';
+  $('otabtn').disabled = otaBusy || flashing || status.state === 'cutting';
+  if (otaBusy === 'restarting') { otaBusy = false; $('otamsg').textContent = 'Updated: now running ' + status.bridge_version; $('otaprog').style.width = '100%'; }
   $('log').textContent = status.cutter_log || '(nothing yet: it prints its firmware name when powered on)';
   const w = status.wifi || {};
   $('wifi').textContent = w.mode === 'setup' ? `Setup mode: connected via "${w.ssid}" at ${w.ip}. Enter your network below.`
@@ -205,6 +216,22 @@ $('hexfile').onchange = async e => {
   post('/firmware/flash');
 };
 $('stop').onclick = () => post('/stop');
+$('otabtn').onclick = () => $('binfile').click();
+$('binfile').onchange = e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f || !confirm(`Update the bridge with ${f.name} (${(f.size / 1024).toFixed(0)} KB)?\n\nIt restarts afterwards; this page reconnects by itself.`)) return;
+  const fd = new FormData(); fd.append('bin', f, f.name);
+  const x = new XMLHttpRequest();
+  otaBusy = true; $('otamsg').className = 'note';
+  x.upload.onprogress = p => { $('otaprog').style.width = (100 * p.loaded / p.total) + '%'; $('otamsg').textContent = `Uploading… ${(100 * p.loaded / p.total).toFixed(0)}%`; };
+  x.onload = () => {
+    const j = JSON.parse(x.responseText || '{}');
+    if (x.status === 200) { otaBusy = 'restarting'; $('otamsg').textContent = 'Written and verified. Restarting…'; }
+    else { otaBusy = false; $('otamsg').textContent = j.error || 'update failed'; $('otamsg').className = 'note bad'; $('otaprog').style.width = '0'; }
+  };
+  x.onerror = () => { otaBusy = false; $('otamsg').textContent = 'connection lost during upload'; $('otamsg').className = 'note bad'; };
+  x.open('POST', '/update'); x.send(fd);
+};
 $('wifiform').onsubmit = async e => {
   e.preventDefault();
   const r = await fetch('/wifi', {method: 'POST', body: new URLSearchParams(new FormData(e.target))});
