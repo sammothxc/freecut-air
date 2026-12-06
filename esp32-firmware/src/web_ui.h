@@ -124,6 +124,15 @@ function draw(sent) {
   const P = (x, y) => [((MAX_Y - y) / SPI + pad) * s, (x / SPI + pad) * s];
   g.fillStyle = css.getPropertyValue('--bg'); g.strokeStyle = css.getPropertyValue('--line');
   g.lineWidth = 1; g.fillRect(pad * s, pad * s, 12 * s, matH * s); g.strokeRect(pad * s, pad * s, 12 * s, matH * s);
+  // 1 inch grid, measured from the mat's left and leading edges, with inch labels in the margin.
+  g.save(); g.globalAlpha = 0.55; g.beginPath();
+  for (let i = 1; i < 12; i++) { g.moveTo((pad + i) * s, pad * s); g.lineTo((pad + i) * s, (pad + matH) * s); }
+  for (let i = 1; i < matH; i++) { g.moveTo(pad * s, (pad + i) * s); g.lineTo((pad + 12) * s, (pad + i) * s); }
+  g.stroke(); g.restore();
+  g.fillStyle = css.getPropertyValue('--muted'); g.font = Math.max(8, Math.min(11, pad * s * 0.8)) + 'px system-ui,sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (let i = 1; i < 12; i++) g.fillText(i, (pad + i) * s, pad * s / 2);
+  for (let i = 1; i < matH; i++) g.fillText(i, pad * s / 2, (pad + i) * s);
   let px = 0, py = 0;
   for (const m of moves) {
     const [ax, ay] = P(px, py), [bx, by] = P(m.x, m.y);

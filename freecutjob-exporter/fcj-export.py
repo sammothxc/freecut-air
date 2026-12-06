@@ -188,11 +188,18 @@ def write_preview(path: str, polys: list[Poly], name: str) -> None:
         cuts.append("M" + "L".join(pt(q) for q in p))
         pos = p[-1]
     travel.append(f"M{pt(pos)}L{pt((0, 0))}")
+    # 1 inch grid from the mat's left and leading edges, labelled in the margin
+    rows = range(1, int(mat_h - 1e-9) + 1)
+    grid = "".join(f"M{i},0V{mat_h:.3f}" for i in range(1, 12)) + "".join(f"M0,{i}H12" for i in rows)
+    labels = "".join(f'<text x="{i}" y="-0.08">{i}</text>' for i in range(1, 12))
+    labels += "".join(f'<text x="-0.13" y="{i + 0.05}">{i}</text>' for i in rows)
     FilePath(path).write_text(
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{12*40}" height="{mat_h*40:.0f}" '
         f'viewBox="-0.25 -0.25 12.5 {mat_h+0.5:.3f}">\n'
         f'<title>{name}: leading edge at top, blue dot = carriage home</title>\n'
         f'<rect x="0" y="0" width="12" height="{mat_h:.3f}" fill="#f4f6f8" stroke="#99a" stroke-width="0.02"/>\n'
+        f'<path d="{grid}" fill="none" stroke="#dde1e8" stroke-width="0.01"/>\n'
+        f'<g font-family="sans-serif" font-size="0.14" fill="#889" text-anchor="middle">{labels}</g>\n'
         f'<path d="{"".join(travel)}" fill="none" stroke="#c8ccd4" stroke-width="0.015" stroke-dasharray="0.08 0.06"/>\n'
         f'<path d="{"".join(cuts)}" fill="none" stroke="#d0342c" stroke-width="0.025" stroke-linejoin="round"/>\n'
         f'<circle cx="{pt((0, 0)).split(",")[0]}" cy="0" r="0.08" fill="#2a6fdb"/>\n</svg>\n')
