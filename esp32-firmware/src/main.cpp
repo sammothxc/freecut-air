@@ -28,16 +28,16 @@
 #define BRIDGE_VERSION "Freecut Air bridge v0.1.0"
 
 #ifndef CUTTER_RX_PIN
-#define CUTTER_RX_PIN 1
+#define CUTTER_RX_PIN 11
 #endif
 #ifndef CUTTER_TX_PIN
-#define CUTTER_TX_PIN 2
+#define CUTTER_TX_PIN 12
 #endif
 #ifndef CUTTER_SCK_PIN
-#define CUTTER_SCK_PIN 4
+#define CUTTER_SCK_PIN 3
 #endif
 #ifndef CUTTER_RST_PIN
-#define CUTTER_RST_PIN 11
+#define CUTTER_RST_PIN 2
 #endif
 
 static const uint32_t CUTTER_BAUD = 9600;

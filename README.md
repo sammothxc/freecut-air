@@ -52,16 +52,16 @@ Four signals connect the ESP32 to J5: two for serial (sending jobs) and two more
 
 | ESP32-S3 SuperMini | Shifter | J5 pin | Signal | Used for |
 |---|---|---|---|---|
-| GPIO1 | LV1 ↔ HV1 | 1 | PDO = PE1 = TXD0 | Serial from the cutter; ISP MISO |
-| GPIO2 | LV2 ↔ HV2 | 4 | PDI = PE0 = RXD0 | Serial to the cutter; ISP MOSI |
-| GPIO4 | LV3 ↔ HV3 | 3 | SCK | ISP clock. Left high-impedance otherwise, because the ATmega drives SCK for its display. |
-| GPIO11 | LV4 ↔ HV4 | 5 | RST | ISP reset. Only ever pulled low; the cutter's pull-up holds it high. |
-| GPIO12 (or 3V3) | LV | | | Shifter 3.3 V reference. The firmware drives GPIO12 high at boot so 3V3 isn't needed; the shifter draws ~1 mA. |
+| GPIO11 | LV1 ↔ HV1 | 1 | PDO = PE1 = TXD0 | Serial from the cutter; ISP MISO |
+| GPIO12 | LV2 ↔ HV2 | 4 | PDI = PE0 = RXD0 | Serial to the cutter; ISP MOSI |
+| GPIO3 | LV3 ↔ HV3 | 3 | SCK | ISP clock. Left high-impedance otherwise, because the ATmega drives SCK for its display. |
+| GPIO2 | LV4 ↔ HV4 | 5 | RST | ISP reset. Only ever pulled low; the cutter's pull-up holds it high. |
+| 3V3 | LV | | | Shifter 3.3 V reference |
 | | HV | 2 | VCC | Shifter 5 V reference |
 | GND | GND | 6 | GND | |
 | 5V | | 2 or 10 | VCC / VTref | Only to power the ESP32 from the cutter, and **never while USB-C is plugged in**: the SuperMini's 5V pin is its USB power line. Check that J5 can supply ~350 mA WiFi peaks first. |
 
-TX/RX (GPIO43/44) are avoided because the ESP32's boot ROM prints on TX, and GPIO3 because it's a strapping pin. Pins are set in `esp32-firmware/platformio.ini`. Without SCK/RST wired, jobs still work; only firmware flashing from the web page doesn't.
+TX/RX (GPIO43/44) are avoided because the ESP32's boot ROM prints on TX. Any other free GPIO works: the UART is routed through the GPIO matrix and ISP is bit-banged, so to rewire, change the pin numbers in `esp32-firmware/platformio.ini`. Without SCK/RST wired, jobs still work; only firmware flashing from the web page doesn't.
 
 J5 physical layout, looking at the header with the notch at the top (tested on a working machine):
 
