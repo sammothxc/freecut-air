@@ -542,6 +542,11 @@ static void startWifi() {
 // -------------------------------------------------------------------- main
 
 void setup() {
+#ifdef SHIFTER_LV_PIN
+  // The level shifter's 3.3 V reference can come from a GPIO: it draws ~1 mA.
+  pinMode(SHIFTER_LV_PIN, OUTPUT);
+  digitalWrite(SHIFTER_LV_PIN, HIGH);
+#endif
   Serial.begin(115200);
   // RESET and SCK stay high-impedance unless programming: the cutter's pull-up
   // holds RESET high, and the ATmega drives SCK itself for its display.
