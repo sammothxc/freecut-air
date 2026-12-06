@@ -74,6 +74,7 @@ struct Job {
 };
 
 static WebServer server(80);
+static TaskHandle_t cutterTaskHandle = nullptr;
 static HardwareSerial &cutter = Serial1;
 static Job job;
 static volatile State state = State::Empty;
@@ -566,6 +567,9 @@ static void handleStatus() {
   }
   doc["cutter_log"] = readLog();
   doc["bridge_version"] = BRIDGE_VERSION;
+  doc["reset_reason"] = (int)esp_reset_reason();  // 1 power-on, 3 software, 4 panic, 5-7 watchdogs
+  doc["uptime_s"] = millis() / 1000;
+  if (cutterTaskHandle) doc["cutter_stack_free"] = uxTaskGetStackHighWaterMark(cutterTaskHandle);
   {
     std::lock_guard<std::mutex> lock(ispMux);
     JsonObject isp = doc["isp"].to<JsonObject>();
@@ -676,7 +680,11 @@ void setup() {
   LittleFS.remove(FW_TMP_PATH);
   loadSavedJob();
 
-  xTaskCreatePinnedToCore(cutterTask, "cutter", 4096, nullptr, 2, nullptr, 1);
+  // ISP work runs here too: the .hex parser, page buffers and LittleFS reads
+  // overflowed 4 KB and reset the bridge as soon as a flash started.
+  // Same priority as loop() so the two time-slice: at 2 the web server starved
+  // during ISP and status polls timed out.
+  xTaskCreatePinnedToCore(cutterTask, "cutter", 16384, nullptr, 1, &cutterTaskHandle, 1);
 
   startWifi();
 
