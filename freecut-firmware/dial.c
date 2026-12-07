@@ -44,6 +44,14 @@ static unsigned char pvars[MAX_DIALS]; // holds previous values
 static unsigned char dial_adc[MAX_DIALS];
 static unsigned char dial_steps[MAX_DIALS] = { 25, 5, 5 }; // weak association !! should use struct instead 
 
+// Shows a dial change on the display, so it's clear the dial was read.
+static void dial_show( const char *what, int value )
+{
+	char s[24];
+	sprintf( s, "%s: %d", what, value );
+	display_puts( s );
+}
+
 static int dial_setting( uint8_t dial )
 {	
 	int step =(dial_adc[dial] * (dial_steps[dial]-1) + 125) / 250;
@@ -55,6 +63,7 @@ void dial_poll( void )
 {
 	unsigned char i;
 	static unsigned char  queued = 0;
+	static unsigned char  settled = 0;	// first reading sets the values quietly, at power-up
     
 	// records ADC readings from 2 or 3 ADC inputs on a round robin basis 	
     dial_adc[channel] = ADCH;
@@ -80,6 +89,7 @@ void dial_poll( void )
 		pvars[DIAL_SPEED]=i;
 		timer_set_stepper_speed(i);		
 		keypadSet_Speed_state( );	// so that the +/- keys follow the speed settings
+		if( settled ) dial_show( "Speed", i );
 		
 	}
 	
@@ -91,7 +101,9 @@ void dial_poll( void )
 		pvars[DIAL_PRESSURE]=i;
 		timer_set_pen_pressure(i);
 		keypadSet_Pressure_state( );	// so that the +/- keys follow the Pressure settings
+		if( settled ) dial_show( "Pressure", i );
 	}
+	settled = 1;
 		
 #ifdef SIZE_WHEEL_IS_POTENTIOMETER
 	if(pvars[DIAL_SIZE] != (i=dial_setting( DIAL_SIZE ))) 

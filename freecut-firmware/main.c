@@ -83,7 +83,17 @@ int main( void )
 			serial_tick( ); // lets input switch between USB and WiFi ports
 			dial_poll( );  // polls the dials and processes their state
 			keypad_poll( ); // polls the keypad and executes functions
-			//display_update();
+
+			// Redraw the speed/pressure bars when either changes, whether from a
+			// dial, the +/- keys or a job's VS/FS. (Redrawing every tick is slow.)
+			static int shown_speed = -1, shown_pressure = -1;
+			int sp = timer_get_stepper_speed( ), pr = timer_get_pen_pressure( );
+			if( sp != shown_speed || pr != shown_pressure )
+			{
+				shown_speed = sp;
+				shown_pressure = pr;
+				display_update( );
+			}
 
 		}
 		if( flag_Hz )

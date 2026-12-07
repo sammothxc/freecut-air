@@ -5,7 +5,7 @@
 ///
 #ifndef _CONFIGS_H
 #define _CONFIGS_H
-#define DEBUG_KEYBOARD // define to display keycode values on the display for debugging key mapping header files
+//#define DEBUG_KEYBOARD // define to display keycode values on the display for debugging key mapping header files
 
 #define NO_MAD_ACCEL			//!< gobsmackingly fast mode for little to none precision
 #define NO_SLOW_QUALITY			//!< painstakingly slow mode for extra precision, maybe
