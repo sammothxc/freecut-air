@@ -73,44 +73,32 @@ char display_message[80]; // 4 lines of 20 chars??
 
 // local functions
 /*
-Displays the currently selected speed as bars
-Must be called from inside the draw loop
+Draws five rising bars at x, one per two levels (levels 1-10: 1-2 = one bar,
+9-10 = five), then the exact level number. Must be called inside the draw loop.
 */
-void _oled_display_speed(void)
+static void _oled_display_bars(u8g_uint_t x, int level)
 {
-	int p=timer_get_stepper_speed();
-	// at least one bar will always show
-		u8g_SetColorIndex(&u8g, 3);
-	u8g_DrawBox(&u8g, 30,62,2,2); // 1
-	if(p<2) u8g_SetColorIndex(&u8g, 1);
-	u8g_DrawBox(&u8g, 33,61,2,3); // 2
-	if(p<3) u8g_SetColorIndex(&u8g, 1);
-	u8g_DrawBox(&u8g, 36,60,2,4); // 3
-	if(p<4) u8g_SetColorIndex(&u8g, 1);
-	u8g_DrawBox(&u8g, 39,59,2,5); // 4
-	if(p<5)  u8g_SetColorIndex(&u8g, 1);
-	u8g_DrawBox(&u8g, 42,58,2,6); // 5
+	char num[4];
+	int bars = (level + 1) / 2;
+	for (int i = 0; i < 5; i++) {
+		u8g_SetColorIndex(&u8g, i < bars ? 3 : 1);
+		u8g_DrawBox(&u8g, x + 3 * i, 62 - i, 2, 2 + i);
+	}
 	u8g_SetColorIndex(&u8g, 3);
+	sprintf(num, "%d", level);
+	u8g_DrawStr(&u8g, x + 16, 53, num);
 }
 
-/*
-Displays the currently selected pressure as bars
-Must be called from inside the draw loop
-*/
+/* Speed (1-9) as bars plus its level */
+void _oled_display_speed(void)
+{
+	_oled_display_bars(30, timer_get_stepper_speed());
+}
+
+/* Pressure (1-10) as bars plus its level */
 void _oled_display_pressure(void)
 {
-	int p=timer_get_pen_pressure();
-		u8g_SetColorIndex(&u8g, 3);
-		u8g_DrawBox(&u8g, 54,62,2,2); // 1
-		if(p<2) u8g_SetColorIndex(&u8g, 1);
-		u8g_DrawBox(&u8g, 57,61,2,3); // 2
-		if(p<3) u8g_SetColorIndex(&u8g, 1);
-		u8g_DrawBox(&u8g, 60,60,2,4); // 3
-		if(p<4) u8g_SetColorIndex(&u8g, 1);
-		u8g_DrawBox(&u8g, 63,59,2,5); // 4
-		if(p<5) u8g_SetColorIndex(&u8g, 1);
-		u8g_DrawBox(&u8g, 66,58,2,6); // 5
-		u8g_SetColorIndex(&u8g, 3);
+	_oled_display_bars(60, timer_get_pen_pressure());
 }
 
 

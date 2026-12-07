@@ -40,7 +40,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 Every visible shape's outline is cut regardless of fill or stroke; hidden layers, images and text are skipped, so convert text to paths first. The design is placed `--offset` (default 0.5in) from the mat's top-left corner. Run `fcj-export.py --help` for scaling, placement and overcut options.
 
-**Speed and pressure come from the job.** The Freecut firmware applies the job's `-s`/`-p`, on the same 1–10 scale as the keypad's +/- keys (the display's five bars show levels 1–5). Vinyl sticker paper cuts well at pressure 4–5. You can still adjust either with the +/- keys while a job runs. Older FreeExpression builds ignore the job's values, so set them on the keypad there.
+**Speed and pressure come from the job.** The Freecut firmware applies the job's `-s`/`-p`, on the same scale as the keypad's +/- keys and the dials (speed 1–9, pressure 1–10; the display shows the number next to its bars). Vinyl sticker paper cuts well at pressure 4–5. You can still adjust either with the +/- keys while a job runs. Older FreeExpression builds ignore the job's values, so set them on the keypad there.
 
 
 ## WiFi Bridge (ESP32-S3 SuperMini)
@@ -168,7 +168,7 @@ Pushing a tag makes CI build and publish a GitHub release:
 
 ### Command Language
 
-Currently supports HPGL (HP Graphic Language): `IN`, `PU`, `PD`, plus `VS` (speed level 1–9) and `FS` (pressure level 1–10). Coordinates are in motor steps, 400 per inch. Speed and pressure set by a job stay in effect until the next job, the dials or the +/- keys change them.
+Currently supports HPGL (HP Graphic Language): `IN`, `PU`, `PD`, plus `VS` (speed level 1–9) and `FS` (pressure level 1–10). Coordinates are in motor steps, 400 per inch. Speed and pressure set by a job stay in effect until the next job, a dial being turned, or the +/- keys change them.
 
 Jobs are packaged as `.fcj` files; see [docs/fcj-format.md](docs/fcj-format.md).
 
@@ -192,9 +192,13 @@ Jobs are packaged as `.fcj` files; see [docs/fcj-format.md](docs/fcj-format.md).
 
 ### Dials
 
-- Dial Speed: 	Also adjusts the cutting speed and is used to read the cutting speed after power up. Only the mid range of the speed choices can be selected, use the +/keys to get all the way to the end.
-- Dial Pressure: Also adjusts the cutting pressure and is used to read the initial pressure on power-up. Only the mid range of the pressure choices can be selected, use the +/keys for the full range.
-- Dial Size:  Not used. The machine can cut up to 80"x12"wide.
+- Dial Speed: sets the cutting speed. Its 5 positions give levels 2, 4, 6, 8 and 9 (the maximum); the +/- keys reach the others.
+- Dial Pressure: sets the cutting pressure. Its 5 positions give levels 2, 4, 6, 8 and 10. With the speed dial at its lowest position the pressure dial can't be read (see below), so pressure stays where it was.
+- Dial Size: not used.
+
+Turning a dial shows its new level on the display. A dial only changes a setting when it's turned (or at power-up), so a job's speed and pressure stay in effect until you touch the dial. The display shows each setting as five bars (two levels per bar) and its exact number.
+
+On this Expression V1 board the dials only get power when PF1 is driven high, and they're chained: PF1 feeds the speed pot, whose wiper (ADC0) also feeds the pressure pot (wiper on ADC2). So speed is read from ADC0, using calibrated boundaries because the pressure pot loads it, and pressure is ADC2 / ADC0. Upstream FreeExpression assumed three independent pots on ADC0-2, which reads 0 on this board. Thanks to J.C. Nelson's [Dial Weirdness](https://hackaday.io/project/187535/log/211718-dial-weirdness) log for the PF1 clue.
 
 
 ### Media Lock

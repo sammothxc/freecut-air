@@ -3,14 +3,10 @@
  *
  * Driver for 3 analog dials, connected as follows:
  *
- * dial  | AVR
- *-------+-----------
- * size  | PF0 (ADC0   ------------   On some machines this is a quadrature encoder, not a pot
- * speed | PF1 (ADC1)
- * press | PF2 (ADC2)
- *
- * Each input is a simple voltage divider between 0 and 5V, with 
- * a few discrete settings where the pot clicks.
+ * Upstream FreeExpression assumed size/speed/pressure on ADC0/1/2. This
+ * Expression V1 is wired differently (see dial_poll): PF1 = dial power
+ * (output, high), speed = ADC0, pressure = ADC2 / ADC0. The size dial isn't
+ * read (it's an encoder on some machines, and unused).
  *
  * This file is part of FreeExpression.
  *
@@ -38,11 +34,37 @@
 #include "timer.h"
 #include "display.h"
 
-static uint8_t channel = 0;
-static unsigned char pvars[MAX_DIALS]; // holds previous values
+// On this Expression V1 (as found on the hackaday "Dial Weirdness" log and
+// confirmed by experiment), the dials only get power when PF1 is driven high,
+// and they are chained: PF1 feeds the speed pot, whose wiper (ADC0) also feeds
+// the top of the pressure pot, whose wiper is ADC2. So
+//   speed    = ADC0 / full scale
+//   pressure = ADC2 / ADC0      (unreadable with the speed dial at its minimum)
+// Full scale is ~113 rather than 255: there's resistance ahead of the pots.
 
-static unsigned char dial_adc[MAX_DIALS];
-static unsigned char dial_steps[MAX_DIALS] = { 25, 5, 5 }; // weak association !! should use struct instead 
+#define DIAL_FULL_SCALE		113		// ADC0 with the speed dial at maximum
+
+// The pressure pot loads the speed pot's wiper, so speed readings aren't
+// linear: its 5 positions read about 2, 17, 29, 48, 112 (measured, and a
+// loaded-divider fit). Boundaries sit halfway between neighbours.
+static const uint8_t speed_bounds[4] = { 10, 23, 38, 80 };
+#define DIAL_MIN_FOR_RATIO	12		// below this ADC0, pressure can't be read
+#define DIAL_POSITIONS		5		// dial positions, mapped onto levels 2, 4, 6, 8, 10
+#define DIAL_HOLD_POLLS		5		// a new level must hold this many polls (200 ms)
+
+static uint16_t avg[3];				// smoothed readings, x16, indexed by ADC channel
+static uint8_t level[2];			// current speed, pressure levels (0 = unknown)
+static uint8_t candidate[2], held[2];
+
+static uint8_t adc_read( uint8_t ch )
+{
+	ADMUX = (1 << ADLAR) | (1 << REFS0) | ch;
+	ADCSRA |= (1 << ADSC);			// discard the first conversion after switching
+	while( ADCSRA & (1 << ADSC) ) ;
+	ADCSRA |= (1 << ADSC);
+	while( ADCSRA & (1 << ADSC) ) ;
+	return ADCH;
+}
 
 // Shows a dial change on the display, so it's clear the dial was read.
 static void dial_show( const char *what, int value )
@@ -52,69 +74,55 @@ static void dial_show( const char *what, int value )
 	display_puts( s );
 }
 
-static int dial_setting( uint8_t dial )
-{	
-	int step =(dial_adc[dial] * (dial_steps[dial]-1) + 125) / 250;
-	
-    return step+3;		 // +3 to have the dials set speed and pressure in the range of 3-7 -- middle of overall range 0-9
+// Snaps a 0..full fraction to the nearest of the dial's 5 positions, then maps
+// position n (1-5) to level 2n, spanning the whole 1-10 range. Snapping first
+// keeps a position from sitting on a boundary between two levels. The +/- keys
+// reach level 1 and the odd levels.
+static uint8_t to_level( uint16_t num, uint16_t full )
+{
+	if( num > full ) num = full;
+	uint8_t pos = (uint8_t)((num * (DIAL_POSITIONS - 1) + full / 2) / full);	// 0..4
+	return 2 * (pos + 1);
+}
+
+// Applies a dial's level once it has been stable for DIAL_HOLD_POLLS polls.
+static uint8_t settle( uint8_t i, uint8_t now )
+{
+	if( now != candidate[i] ) { candidate[i] = now; held[i] = 0; return 0; }
+	if( held[i] < DIAL_HOLD_POLLS ) held[i]++;
+	if( held[i] < DIAL_HOLD_POLLS || now == level[i] ) return 0;
+	uint8_t first = level[i] == 0;
+	level[i] = now;
+	return first ? 1 : 2;			// 1 = power-up reading, 2 = the dial was turned
 }
 
 void dial_poll( void )
 {
-	unsigned char i;
-	static unsigned char  queued = 0;
-	static unsigned char  settled = 0;	// first reading sets the values quietly, at power-up
-    
-	// records ADC readings from 2 or 3 ADC inputs on a round robin basis 	
-    dial_adc[channel] = ADCH;
-    
-	if( ++channel == MAX_DIALS )
-	{
-        channel = 0;
-		queued = 1;
+	// Smooth: avg += (reading*16 - avg) / 4
+	for( uint8_t ch = 0; ch <= 2; ch += 2 ) {
+		uint16_t r = (uint16_t)adc_read( ch ) << 4;
+		avg[ch] = avg[ch] ? avg[ch] + ((int16_t)(r - avg[ch]) >> 2) : r;
 	}
-    
-	// setup for next measurement, 
-	ADMUX = (1 << ADLAR) | (1 << REFS0) | channel;	// Change input channel
-    ADCSRA |= (1 << ADSC);							// start next conversion so it's ready to be read next time we come around 
-	
-	if (! queued )		// wait until all ADC channels are read at least once before looking  at the  readings
-		return;
-		
-	if(pvars[DIAL_SPEED] != (i=dial_setting( DIAL_SPEED))) 
-	{
-		//sprintf(string,"Dial speed: %d\r",i);
-		//display_puts( string );
-		//beep();
-		pvars[DIAL_SPEED]=i;
-		timer_set_stepper_speed(i);		
-		keypadSet_Speed_state( );	// so that the +/- keys follow the speed settings
-		if( settled ) dial_show( "Speed", i );
-		
-	}
-	
-	if(pvars[DIAL_PRESSURE] != (i=dial_setting( DIAL_PRESSURE )))
-	{
-		//sprintf(string,"Dial pressure: %d\r",i);
-		//display_puts( string );
-		//beep();
-		pvars[DIAL_PRESSURE]=i;
-		timer_set_pen_pressure(i);
-		keypadSet_Pressure_state( );	// so that the +/- keys follow the Pressure settings
-		if( settled ) dial_show( "Pressure", i );
-	}
-	settled = 1;
-		
-#ifdef SIZE_WHEEL_IS_POTENTIOMETER
-	if(pvars[DIAL_SIZE] != (i=dial_setting( DIAL_SIZE ))) 
-	{
-		//sprintf(string,"Dial size: %d\r",i);
-		//display_puts( string );
-		//beep();
-		pvars[DIAL_SIZE]=i;
-	}
-#endif
+	uint16_t speed_raw = avg[0] >> 4, press_raw = avg[2] >> 4;
 
+	uint8_t pos = 0;
+	while( pos < 4 && speed_raw >= speed_bounds[pos] ) pos++;
+	uint8_t r = settle( 0, pos == 4 ? 9 : 2 * (pos + 1) );	// speed tops out at 9
+	if( r ) {
+		timer_set_stepper_speed( level[0] );
+		keypadSet_Speed_state( );	// so that the +/- keys follow the speed setting
+		if( r == 2 ) dial_show( "Speed", level[0] );
+	}
+	if( speed_raw >= DIAL_MIN_FOR_RATIO ) {
+		r = settle( 1, to_level( press_raw, speed_raw ) );
+		if( r ) {
+			timer_set_pen_pressure( level[1] );
+			keypadSet_Pressure_state( );
+			if( r == 2 ) dial_show( "Pressure", level[1] );
+		}
+	} else {
+		held[1] = 0;				// speed at minimum: pressure unreadable, keep it
+	}
 }
 
 void dial_init( void )
@@ -125,6 +133,8 @@ void dial_init( void )
 	0 1 AVCC with external capacitor at AREF pin
 	*/
 	// DIDR0 = 0x7;  // disable digital input buffers on ADC0 to ADC2 --- mostly for current consumption though, potentiometers are low in impedance so it doesn't matter  
-    ADMUX = (1 << ADLAR) | ( 1 << REFS0| channel ) ;  // 8 bit read mode, left justified result -- read only ADCH, using VCC for ADCref
+	DDRF |= (1 << PF1);		// PF1 powers the dials
+	PORTF |= (1 << PF1);
+    ADMUX = (1 << ADLAR) | (1 << REFS0);  // 8 bit read mode, left justified result -- read only ADCH, using VCC for ADCref
     ADCSRA = (1 << ADEN) | (1 << ADSC) | (1 << ADPS2) | (1<<ADPS1) |(1<<ADPS0); // Enable ADC, set ADC clock pre-scaler to 128 and start a conversion
 }
