@@ -59,7 +59,7 @@ aside{display:flex;flex-direction:column;gap:20px}
       <p class="note" id="progtext"></p>
       <div class="row"><button id="cut" class="primary" disabled>Cut</button><button id="resume" class="primary" hidden>Resume</button><button id="stop" disabled>Stop</button></div>
       <p class="err" id="err"></p>
-      <p class="note">Load the mat with <b>Load Paper</b> before cutting. If your cutter's firmware ignores the job's speed and pressure, set them on the keypad. Stop here finishes the current move, lifts the blade and stops; leave the mat loaded to <b>Resume</b>. Press <b>Stop</b> on the cutter to drop moves it has already received.</p>
+      <p class="note">Load the mat with <b>Load Paper</b> before cutting. The job sets speed and pressure; the keypad's +/- keys still adjust them while it cuts. Stop here finishes the current move, lifts the blade and stops; leave the mat loaded to <b>Resume</b>. Press <b>Stop</b> on the cutter to drop moves it has already received.</p>
     </div>
     <div class="card">
       <h2>Cutter says</h2>

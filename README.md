@@ -20,11 +20,12 @@ locked and cannot be read from the CPU
 - This firmware has only been tested on the machine that I have. It may not work on your machine. It may cause permanent damage, and it
 will certainly void your warranty
 - This firmware cannot read your original cartridges ever
+- The bridge's **Back up flash** (below) can save open firmware such as FreeExpression so you can go back to it, but not the original Cricut firmware, which is read-protected
 
 
 ## Cutting an SVG
 
-Until the ESP32 bridge exists, jobs are sent straight over the cutter's USB port.
+Export the design to a `.fcj` job on your PC, then send it from the bridge's web page (see [Using the web page](#using-the-web-page)) or over the cutter's USB port:
 
 ```
 cd freecutjob-exporter
@@ -33,11 +34,13 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 # SVG -> .fcj (speed 1-9, pressure 1-10); --preview draws it on a 12in mat
 .venv/bin/python fcj-export.py design.svg -s 4 -p 5 --preview preview.svg
 
-# power on, set HPGL mode, Load Paper, then:
+# over USB instead of WiFi: power on, Load Paper, then
 .venv/bin/python fcj-send.py design.fcj
 ```
 
-Every shape's outline is cut regardless of fill or stroke. Text must be converted to paths first. Run `fcj-export.py --help` for scaling, placement and overcut options.
+Every visible shape's outline is cut regardless of fill or stroke; hidden layers, images and text are skipped, so convert text to paths first. The design is placed `--offset` (default 0.5in) from the mat's top-left corner. Run `fcj-export.py --help` for scaling, placement and overcut options.
+
+**Speed and pressure come from the job.** The Freecut firmware applies the job's `-s`/`-p`, on the same 1–10 scale as the keypad's +/- keys (the display's five bars show levels 1–5). Vinyl sticker paper cuts well at pressure 4–5. You can still adjust either with the +/- keys while a job runs. Older FreeExpression builds ignore the job's values, so set them on the keypad there.
 
 
 ## WiFi Bridge (ESP32-S3 SuperMini)
@@ -89,11 +92,19 @@ On first boot (or when the saved network can't be reached) it starts an open acc
 
 The page has no login, so anyone on the same network can send cuts, or update either firmware.
 
+### Using the web page
+
+1. Press **Load Paper** on the cutter with the mat in place.
+2. Drop a `.fcj` file on the page. It's checked (header, size, checksum) and drawn on the mat as you load it: leading edge at the top, carriage home (blue dot) on the right, with a 1 inch grid measured from the mat's left and leading edges.
+3. Press **Cut**. Cut lines turn green as they're sent; **Cutter says** shows anything the cutter prints. The job stays on the bridge across restarts, so you can cut it again.
+
+**Stop** finishes the move being sent, lifts the blade where it is and stops. Leave the mat loaded and press **Resume** to carry on from the same point; **Cut** starts over from the beginning (it asks first). The cutter's own **Stop** key instead drops the moves it has already received.
+
 ### Updating the bridge over WiFi
 
 The first flash has to be over USB. After that, once it's in the case:
 
-- **From the web page:** build with `pio run`, then under **Bridge firmware** choose `esp32-firmware/.pio/build/supermini_s3/firmware.bin`. It's written to the spare app slot, verified, and only then booted, so a failed or interrupted upload leaves the old firmware running.
+- **From the web page:** under **Bridge firmware**, choose `freecut.bin` from an `esp32-fw/v*` release, or build with `pio run` and choose `esp32-firmware/.pio/build/supermini_s3/firmware.bin`. It's written to the spare app slot, verified, and only then booted, so a failed or interrupted upload leaves the old firmware running.
 - **From PlatformIO:** `pio run -e supermini_s3_ota -t upload` (uploads to freecut.local; your PC's firewall must allow the bridge to connect back to it).
 
 Both are refused while a job is being sent or the cutter is being flashed. WiFi settings and the loaded job are kept. If a new firmware can't reach your network, the bridge falls back to the **Freecut-Setup** access point as usual, but firmware that crashes at boot needs USB to recover.
@@ -106,8 +117,9 @@ Both are refused while a job is being sent or the cutter is being flashed. WiFi 
 With the bridge wired to J5 as above, including SCK and RST:
 
 1. Open http://freecut.local and, under **Cutter firmware**, press **Check connection**. It briefly resets the cutter and reports the chip's signature and fuses without changing anything. It should say ATmega1281, signature 0x1E9704.
-2. Press **Flash .hex…** and choose `freecut.hex`, either built with `make` in `freecut-firmware/` or downloaded from a `freecut-fw/v*` release. Confirm.
-3. The bridge checks the chip and the whole file before erasing anything, then writes and verifies it, which takes about 30 seconds. The cutter restarts, and its banner appears under **Cutter says**.
+2. Press **Back up flash** and download `cutter-backup.hex` when it's done (about 3 minutes; every page is read twice and must match). Flashing that file back restores the cutter exactly as it was. Erased pages are left out, so it's only as big as the firmware.
+3. Press **Flash .hex…** and choose `freecut.hex`, either built with `make` in `freecut-firmware/` or downloaded from a `freecut-fw/v*` release. Confirm.
+4. The bridge checks the chip and the whole file before erasing anything, then writes and verifies it, which takes about 40 seconds. The cutter restarts, its display shows **Freecut Air v0.1.0**, and the same line appears under **Cutter says**, which also confirms the J5 serial link.
 
 The bridge never changes the fuses. If a flash fails partway, the cutter won't run until a flash succeeds, but programming doesn't depend on the old firmware, so just flash again.
 
@@ -142,6 +154,14 @@ avrdude -c usbasp -p m1281 -B 10 -U flash:w:freecut.hex:i
 Replace `usbasp` with your programmer (`avrispmkII`, or `arduino -P /dev/ttyACM0 -b 19200` for ArduinoISP). `-B 10` slows the ISP clock, which helps with long jumper wires.
 
 **Don't change the fuses.** The machine already runs with them, and a wrong clock or SPIEN fuse can lock out ISP. To check them without changing anything: `avrdude -c usbasp -p m1281 -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h`.
+
+
+## Releases
+
+Pushing a tag makes CI build and publish a GitHub release:
+
+- `freecut-fw/vX.Y.Z`: the cutter firmware, `freecut.hex`. Bump `VERSION` in `freecut-firmware/version.h` first.
+- `esp32-fw/vX.Y.Z`: the bridge, `freecut.bin` (for **Update bridge**) plus `bootloader.bin` and `partitions.bin` for a first flash over USB. Bump `BRIDGE_VERSION` in `esp32-firmware/src/main.cpp` first.
 
 
 ## Expression Firmware
